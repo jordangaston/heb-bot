@@ -1,0 +1,89 @@
+/**
+ * Action executor, per AutoApply's pattern: resolve each action's element
+ * through the sidecar, execute with Playwright, and return one ActionResult
+ * per action. Never throws for a single bad action — the agent reads the
+ * failure and adapts.
+ */
+import type { AgentAction, ActionResult } from './actions.js';
+import { SECRET_TOKENS, type AgentContext } from './types.js';
+
+const ACTION_TIMEOUT_MS = 10_000;
+const SETTLE_MS = 1_500;
+
+export async function executeActions(
+  ctx: AgentContext,
+  actions: AgentAction[],
+): Promise<ActionResult[]> {
+  const results: ActionResult[] = [];
+  for (const action of actions) {
+    const result = await executeOne(ctx, action);
+    results.push(result);
+    ctx.actionLog.push(result);
+  }
+  // Let SPA reactions (cart badge, dropdown results) settle before the agent re-observes.
+  await ctx.page.waitForTimeout(SETTLE_MS);
+  return results;
+}
+
+/**
+ * Swap credential placeholder tokens for the real secret held in ctx. Returns
+ * null if a token is used but no credentials are configured. A plain value with
+ * no token passes through unchanged.
+ */
+function resolveSecrets(value: string, ctx: AgentContext): string | null {
+  if (!value.includes('{{')) return value;
+  if (!ctx.credentials) return null;
+  return value
+    .replaceAll(SECRET_TOKENS.email, ctx.credentials.email)
+    .replaceAll(SECRET_TOKENS.password, ctx.credentials.password);
+}
+
+async function executeOne(ctx: AgentContext, action: AgentAction): Promise<ActionResult> {
+  if (action.action === 'wait') {
+    await ctx.page.waitForTimeout(action.ms);
+    return { action: 'wait', status: 'ok' };
+  }
+
+  const entry = ctx.observation?.sidecar.find((m) => m.id === action.id);
+  if (!entry) {
+    return {
+      action: action.action,
+      id: action.id,
+      status: 'no-match',
+      reason: `id ${action.id} not in the latest observation — observe again`,
+    };
+  }
+
+  const locator = ctx.page.locator(entry.selector).first();
+  try {
+    switch (action.action) {
+      case 'click':
+        await locator.click({ timeout: ACTION_TIMEOUT_MS });
+        break;
+      case 'fill': {
+        const resolved = resolveSecrets(action.value, ctx);
+        if (resolved === null) {
+          return {
+            action: 'fill',
+            id: action.id,
+            status: 'error',
+            reason: 'credential placeholder used but no credentials are configured',
+          };
+        }
+        await locator.fill(resolved, { timeout: ACTION_TIMEOUT_MS });
+        break;
+      }
+      case 'press':
+        await locator.press(action.key, { timeout: ACTION_TIMEOUT_MS });
+        break;
+    }
+    return { action: action.action, id: action.id, status: 'ok' };
+  } catch (err) {
+    return {
+      action: action.action,
+      id: action.id,
+      status: 'error',
+      reason: err instanceof Error ? err.message.split('\n')[0] : String(err),
+    };
+  }
+}

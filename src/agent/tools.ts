@@ -1,0 +1,109 @@
+/**
+ * The two tools of the v0 agent, per AutoApply's tools pattern: each closes
+ * over one AgentContext. `observe` returns compact HTML (sidecar stays
+ * host-side); `act` executes a validated batch and reports per-action results.
+ * There is no finalize tool: the run ends when the agent answers in text.
+ */
+import { createInterface } from 'node:readline/promises';
+import { appendFileSync } from 'node:fs';
+import { createTool } from '@mastra/core/tools';
+import { z } from 'zod';
+import { observePage } from './extractor.js';
+import { executeActions } from './executor.js';
+import { AgentAction } from './actions.js';
+import { waitForVerificationCode } from './verificationCode.js';
+import type { AgentContext } from './types.js';
+
+/** Sender domain HEB's OTP emails come from (subdomain-tolerant match). */
+const HEB_SENDER_DOMAIN = 'heb.com';
+
+/** Prompt the human for a line on the terminal (manual-OTP fallback). */
+async function promptLine(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+export function createAgentTools(ctx: AgentContext) {
+  const observe = createTool({
+    id: 'observe',
+    description:
+      'Observe the current page as compact HTML: a text summary plus every ' +
+      'interactive element with an id (eN for inputs, bN for buttons/links). ' +
+      'Buttons inside product tiles carry the tile text (name, price). ' +
+      'Act only on ids from your most recent observe result.',
+    inputSchema: z.object({}),
+    execute: async () => {
+      const observation = await observePage(ctx.page);
+      ctx.observation = observation;
+      console.log(
+        `[observe] ${ctx.page.url()} — ${observation.sidecar.length} elements, ${observation.html.length} chars`,
+      );
+      if (process.env.DUMP_FILE) {
+        appendFileSync(
+          process.env.DUMP_FILE,
+          `\n===== ${ctx.page.url()} =====\n${observation.html}\n`,
+        );
+      }
+      return { html: observation.html };
+    },
+  });
+
+  const act = createTool({
+    id: 'act',
+    description:
+      'Execute an ordered batch of actions on element ids from the latest ' +
+      'observation: click, fill, press, wait (≤3000ms). Returns one result per ' +
+      'action; a non-ok status explains what went wrong. Re-observe after ' +
+      'acting — the page will have changed and old ids are stale.',
+    inputSchema: z.object({ actions: z.array(AgentAction).min(1) }),
+    execute: async ({ actions }) => {
+      const results = await executeActions(ctx, actions);
+      for (const r of results) {
+        console.log(`[act] ${r.action}${r.id ? ` ${r.id}` : ''} → ${r.status}${r.reason ? ` (${r.reason})` : ''}`);
+      }
+      return { results };
+    },
+  });
+
+  const get_verification_code = createTool({
+    id: 'get_verification_code',
+    description:
+      'Retrieve the 6-digit email verification code HEB sent for login. Call ' +
+      'this when the page asks for a code sent to your email. Returns ' +
+      '{ status, code, error }: on "success", fill `code` into the code field ' +
+      'and submit; on "fail", stop and report `error`.',
+    inputSchema: z.object({}),
+    execute: async () => {
+      // Fast attempt: auto-read from email if an inbox is configured.
+      if (ctx.emailInbox) {
+        console.log('[get_verification_code] polling inbox for HEB code…');
+        const result = await waitForVerificationCode(ctx.emailInbox, {
+          senderDomain: HEB_SENDER_DOMAIN,
+          timeoutMs: ctx.imapWaitTimeoutMs,
+        });
+        console.log(`[get_verification_code] email → ${result.status}${result.error ? ` (${result.error})` : ''}`);
+        if (result.status === 'success') return result;
+      }
+      // Fallback: the code often arrives by SMS, so ask the human — but only if a
+      // real terminal is attached. Under a non-interactive stdin, fail cleanly
+      // instead of hanging forever on a prompt no one can answer.
+      if (!process.stdin.isTTY) {
+        console.log('[get_verification_code] no TTY for manual entry');
+        return { status: 'fail' as const, code: null, error: 'Code not in email and no interactive terminal for manual entry' };
+      }
+      const entered = await promptLine('\n>>> Enter the HEB verification code (from your email or phone): ');
+      if (/^\d{4,8}$/.test(entered)) {
+        console.log('[get_verification_code] manual → success');
+        return { status: 'success' as const, code: entered, error: null };
+      }
+      console.log('[get_verification_code] manual → no valid code entered');
+      return { status: 'fail' as const, code: null, error: 'No valid code entered' };
+    },
+  });
+
+  return { observe, act, get_verification_code };
+}
