@@ -30,6 +30,13 @@ interface RawExtraction {
   elements: RawElement[];
 }
 
+/**
+ * Snapshot the page for the agent: run the in-page extractor, then split its
+ * result into the compact HTML shown to the LLM and the host-side sidecar that
+ * maps each element id to a selector. The selector is `[data-jx-id="…"]`, keyed
+ * to the attribute the in-page pass stamps on every interactive element. Runs
+ * `page.evaluate`, so it needs a live, navigated page.
+ */
 export async function observePage(page: Page): Promise<Observation> {
   const raw = await page.evaluate(extractInPage, { MAX_ELEMENTS, MAX_TEXT_CHARS });
   const sidecar: ElementMetadata[] = raw.elements.map((el) => ({
@@ -39,6 +46,12 @@ export async function observePage(page: Page): Promise<Observation> {
   return { sidecar, html: renderHtml(raw) };
 }
 
+/**
+ * Render one extraction as the compact `<page>` document shown to the LLM: a
+ * `<text>` summary followed by an `<interactive>` list of every element by id.
+ * Inputs print their placeholder and value; buttons/links print their label,
+ * suffixed with their card/tile context when that adds product info.
+ */
 function renderHtml(raw: RawExtraction): string {
   const lines: string[] = [];
   lines.push(`<page url="${raw.url}" title="${escapeAttr(raw.title)}">`);
@@ -61,12 +74,14 @@ function renderHtml(raw: RawExtraction): string {
   return lines.join('\n');
 }
 
-function escapeAttr(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+/** Escape a string for use inside a double-quoted HTML attribute (`&`, `"`, `<`). */
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
-function escapeText(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+/** Escape a string for use as HTML text content (`&`, `<`). */
+function escapeText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 }
 
 /**
@@ -79,6 +94,7 @@ function extractInPage(args: { MAX_ELEMENTS: number; MAX_TEXT_CHARS: number }): 
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
   const { MAX_ELEMENTS, MAX_TEXT_CHARS } = args;
 
+  /** Whether an element takes up space and isn't hidden by CSS. */
   function isVisible(el: Element): boolean {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
@@ -86,10 +102,12 @@ function extractInPage(args: { MAX_ELEMENTS: number; MAX_TEXT_CHARS: number }): 
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
 
+  /** Collapse runs of whitespace and trim; null/undefined become ''. */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
 
+  /** Best available label for a control: aria-label, else visible text, else title. */
   function labelFor(el: Element): string {
     return (
       clean(el.getAttribute('aria-label')) ||

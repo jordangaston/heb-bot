@@ -177,10 +177,10 @@ const CODE_KEYWORD = /(code|verif|one[- ]?time|pass[- ]?code|expires|access your
  */
 export function extractCode(subject: string, text: string): string | null {
   const combined = `${subject}\n${text}`;
-  for (const m of combined.matchAll(/(?<!\d)\d{6}(?!\d)/g)) {
-    const i = m.index ?? 0;
-    const window = combined.slice(Math.max(0, i - 45), i + 6 + 45);
-    if (CODE_KEYWORD.test(window)) return m[0];
+  for (const match of combined.matchAll(/(?<!\d)\d{6}(?!\d)/g)) {
+    const start = match.index ?? 0;
+    const surroundingText = combined.slice(Math.max(0, start - 45), start + 6 + 45);
+    if (CODE_KEYWORD.test(surroundingText)) return match[0];
   }
   return null;
 }
@@ -193,10 +193,12 @@ async function resolveAllMail(client: ImapFlow): Promise<string> {
   return special?.path ?? GMAIL_ALL_MAIL;
 }
 
+/** Build a failed result carrying the given human-readable reason. */
 function fail(error: string): VerificationCodeResult {
   return { status: 'fail', error, code: null };
 }
 
+/** Resolve after `ms` milliseconds (used to space out inbox polls). */
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

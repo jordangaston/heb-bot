@@ -19,6 +19,11 @@ if (existsSync('.env')) process.loadEnvFile('.env');
 // editing those shared files, whose stdout logging the other commands rely on.
 console.log = (...args: unknown[]) => console.error(...args);
 
+/**
+ * CLI entry: launch the persistent session, ensure login, read the cart, and
+ * write it as a JSON array to stdout (progress goes to stderr). Exits non-zero if
+ * login can't be established; always closes the browser.
+ */
 async function main() {
   const headed = process.argv.includes('--headed');
 

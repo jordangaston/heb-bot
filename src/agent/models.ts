@@ -14,6 +14,12 @@ export const AGENT_MODEL = 'alibaba/qwen3.7-plus-2026-05-26';
 // match the region the DASHSCOPE_API_KEY was issued in.
 const DASHSCOPE_BASE_URL = 'https://dashscope-us.aliyuncs.com/compatible-mode/v1';
 
+/**
+ * Build the OpenAI-compatible config that points Mastra at the agent-brain model
+ * on DashScope. Reads `DASHSCOPE_API_KEY` from the environment; a missing key
+ * becomes an empty string here, so the auth failure surfaces on the provider's
+ * first call rather than from this builder.
+ */
 export function brainModelConfig(): OpenAICompatibleConfig {
   return {
     id: AGENT_MODEL as `${string}/${string}`,

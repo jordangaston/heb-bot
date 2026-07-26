@@ -15,6 +15,7 @@ interface Position {
 
 type PromptMessage = { content?: unknown };
 
+/** Locate every `observe` tool-result part in the prompt, in message/part order. */
 function findObservationPositions(prompt: PromptMessage[]): Position[] {
   const positions: Position[] = [];
   for (let messageIndex = 0; messageIndex < prompt.length; messageIndex++) {
@@ -30,6 +31,10 @@ function findObservationPositions(prompt: PromptMessage[]): Position[] {
   return positions;
 }
 
+/**
+ * The `"messageIndex:partIndex"` key of every observation except the latest —
+ * i.e. the ones to compact. Empty when there is one observation or none.
+ */
 function staleKeys(positions: Position[]): Set<string> {
   if (positions.length <= 1) return new Set();
   const latest = positions[positions.length - 1];
@@ -40,6 +45,11 @@ function staleKeys(positions: Position[]): Set<string> {
   );
 }
 
+/**
+ * Return a copy of the prompt with every superseded `observe` result replaced by
+ * a short marker, leaving only the latest observation's full HTML. Returns the
+ * prompt unchanged (same reference) when there is nothing to compact.
+ */
 function stripStaleObservations(prompt: PromptMessage[]): PromptMessage[] {
   const toStrip = staleKeys(findObservationPositions(prompt));
   if (toStrip.size === 0) return prompt;
@@ -58,6 +68,7 @@ function stripStaleObservations(prompt: PromptMessage[]): PromptMessage[] {
 export class ObservationCompactionProcessor implements Processor {
   readonly id = 'observation-compaction';
 
+  /** Mastra hook: compact stale observations out of the prompt before each LLM call. */
   processLLMRequest({ prompt }: ProcessLLMRequestArgs): ProcessLLMRequestResult {
     return { prompt: stripStaleObservations(prompt as PromptMessage[]) } as ProcessLLMRequestResult;
   }

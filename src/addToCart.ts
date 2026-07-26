@@ -73,9 +73,16 @@ async function login(ctx: AgentContext) {
   return ensureLoggedIn(ctx);
 }
 
+/**
+ * CLI entry: gather product URLs (from args, else piped stdin), require
+ * Browserbase config, launch a Browserbase session, log in, and add each product
+ * in turn — writing the per-product results as a JSON array to stdout (progress on
+ * stderr). Exits non-zero when no URL is given, Browserbase is unconfigured, or
+ * login fails; always closes the browser.
+ */
 async function main() {
-  const argv = process.argv.slice(2).filter((a) => a !== '--headed');
-  const fromArgs = argv.filter((a) => /^https?:\/\//.test(a));
+  const argv = process.argv.slice(2).filter((arg) => arg !== '--headed');
+  const fromArgs = argv.filter((arg) => /^https?:\/\//.test(arg));
   const urls = fromArgs.length > 0 ? fromArgs : urlsFromStdin(await readStdin());
 
   if (urls.length === 0) {

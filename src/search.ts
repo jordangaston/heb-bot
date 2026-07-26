@@ -80,6 +80,12 @@ function parseArgs(argv: string[]): ParsedArgs {
   return { options, headed };
 }
 
+/**
+ * CLI entry: parse the search flags, launch the persistent session, ensure login,
+ * run the search, and write the result items as a JSON array to stdout (progress
+ * goes to stderr). Exits non-zero on bad args or if login can't be established;
+ * always closes the browser.
+ */
 async function main() {
   const { options, headed } = parseArgs(process.argv.slice(2));
 

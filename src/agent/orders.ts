@@ -146,16 +146,26 @@ export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[
   }
 
   const { page } = ctx;
+  const orders = await collectOrderList(page);
+  await enrichOrdersWithItems(page, orders);
+  await enrichItemsWithProductDetails(page, orders);
+  return orders;
+}
+
+/**
+ * Walk every order-history page and return the collected orders (items not yet
+ * filled). Stops at the first page that yields no new order — the pager clamps an
+ * out-of-range page to the last real one, so a repeat page marks the end — and is
+ * backstopped by the MAX_PAGES cap. Dedupes across pages by detail URL.
+ */
+async function collectOrderList(page: Page): Promise<OrderRecord[]> {
   const orders: OrderRecord[] = [];
-  // Dedupe across pages by detail URL: if the pager clamps out-of-range pages to
-  // the last real one (SPAs often do), a repeat page yields only-seen orders and
-  // we stop, instead of appending the same orders forever.
   const seen = new Set<string>();
 
   for (let pageNum = 1; pageNum <= MAX_PAGES; pageNum++) {
     const url = `${ORDERS_URL_BASE}?page=${pageNum}`;
     const pageOrders = await extractOrdersPage(page, url);
-    const fresh = pageOrders.filter((o) => !seen.has(o.detailUrl));
+    const fresh = pageOrders.filter((order) => !seen.has(order.detailUrl));
     console.error(`[orders] page ${pageNum}: ${pageOrders.length} found, ${fresh.length} new`);
 
     if (fresh.length === 0) break;
@@ -171,11 +181,17 @@ export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[
   }
 
   console.error(`[orders] list done: ${orders.length} orders collected; fetching items…`);
+  return orders;
+}
 
-  // Second pass: enrich each order with its items. Sequential and reusing the one
-  // persistent-context page — the context has a single page, so parallel detail
-  // fetches would fight over it. A single detail page failing (timeout, nav error,
-  // zero rows) only empties that order's items; it must not abort the run.
+/**
+ * Fill each order's `items` from its detail page, mutating `orders` in place.
+ * Sequential and reusing the one persistent-context page — the context has a
+ * single page, so parallel detail fetches would fight over it. A single detail
+ * page failing (timeout, nav error, zero rows) only empties that order's items;
+ * it never aborts the run.
+ */
+async function enrichOrdersWithItems(page: Page, orders: OrderRecord[]): Promise<void> {
   for (let i = 0; i < orders.length; i++) {
     const order = orders[i];
     try {
@@ -186,14 +202,20 @@ export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[
       console.error(`[orders] items ${i + 1}/${orders.length}: FAILED — ${(err as Error).message.split('\n')[0]}`);
     }
   }
-
   console.error(`[orders] items done; enriching products…`);
+}
 
-  // Third pass: enrich items with their product-page details. Group every item by
-  // its productUrl so each unique product is fetched exactly once, then fan each
-  // result out to all items that share it. Sequential and reusing the one page,
-  // for the same reason as the items pass; one product page failing leaves those
-  // items without `details` and never aborts the run.
+/**
+ * Fill each item's `details` from its product page, mutating the items in
+ * `orders` in place. Groups items by `productUrl` so each unique product is
+ * fetched exactly once and the result is fanned out to every item that shares it.
+ * Serves already-known products from the cross-run disk cache and writes new
+ * details back atomically (every CACHE_FLUSH_EVERY fetches), so a crash keeps what
+ * it got and the next run resumes almost cold-free. Sequential and reusing the one
+ * page, for the same reason as the items pass; one product page failing leaves
+ * those items without `details` and never aborts the run.
+ */
+async function enrichItemsWithProductDetails(page: Page, orders: OrderRecord[]): Promise<void> {
   const itemsByUrl = new Map<string, OrderItem[]>();
   for (const order of orders) {
     for (const item of order.items) {
@@ -204,10 +226,6 @@ export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[
   }
 
   const uniqueUrls = Array.from(itemsByUrl.keys());
-  // Cross-run cache: product pages are effectively static, so serve any product
-  // we've read before straight from disk and only navigate to genuinely new ones.
-  // New details are written back (atomically, every CACHE_FLUSH_EVERY fetches) so
-  // a crash keeps what it got and the next run resumes almost cold-free.
   const cache = loadProductCache();
   console.error(
     `[orders] ${uniqueUrls.length} unique products across ${orders.length} orders (${cache.size} already cached)`,
@@ -246,7 +264,6 @@ export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[
   console.error(
     `[orders] done: ${orders.length} orders, ${uniqueUrls.length} unique products (${hits} from cache, ${fetched} fetched)`,
   );
-  return orders;
 }
 
 /**
@@ -274,7 +291,7 @@ async function revealProductAccordions(page: Page): Promise<void> {
       const buttons = document.querySelectorAll(
         'button[id^="accordion-header-productDetailAccordion"][aria-expanded="false"]',
       );
-      buttons.forEach((b) => (b as HTMLElement).click());
+      buttons.forEach((button) => (button as HTMLElement).click());
       return buttons.length;
     })
     .catch(() => 0);
@@ -312,6 +329,7 @@ function extractOrdersInPage(): OrderRecord[] {
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
+  /** Collapse runs of whitespace and trim; null/undefined become ''. */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
@@ -441,6 +459,7 @@ function extractItemsInPage(): OrderItem[] {
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
+  /** Collapse runs of whitespace and trim; null/undefined become ''. */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
@@ -466,6 +485,7 @@ function extractItemsInPage(): OrderItem[] {
     return undefined;
   }
 
+  /** Item name from the row's name hook (text, else title, else aria-label). */
   function nameIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="itemRowDetailsName"]');
     if (!el) return undefined;
@@ -481,6 +501,7 @@ function extractItemsInPage(): OrderItem[] {
     return match ? Number(match[0]) : undefined;
   }
 
+  /** Per-item price from the row's price hook, as the first "$d.dd" it prints. */
   function priceIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="checkoutItemPrice"]');
     if (!el) return undefined;
@@ -526,6 +547,7 @@ function extractProductDetailsInPage(): ProductDetails {
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
+  /** Collapse runs of whitespace and trim; null/undefined become ''. */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
@@ -594,7 +616,7 @@ function extractProductDetailsInPage(): ProductDetails {
   /** Fallback description: the content following a "Description" heading. */
   function headingSection(labelRe: RegExp): string | undefined {
     const heading = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6')).find(
-      (h) => labelRe.test(clean(h.textContent)) && clean(h.textContent).length < 40,
+      (candidate) => labelRe.test(clean(candidate.textContent)) && clean(candidate.textContent).length < 40,
     );
     if (!heading) return undefined;
     let text = '';
@@ -630,7 +652,7 @@ function extractProductDetailsInPage(): ProductDetails {
     for (const row of list ? Array.from(list.children) : []) {
       // Calories sits in its own row with a "Calories" label span + amount span.
       const caloriesLabel = Array.from(row.querySelectorAll('span')).find(
-        (s) => /^calories$/i.test(clean(s.textContent)),
+        (span) => /^calories$/i.test(clean(span.textContent)),
       );
       if (caloriesLabel) {
         const spans = Array.from(row.querySelectorAll('span'));
@@ -646,12 +668,12 @@ function extractProductDetailsInPage(): ProductDetails {
       const name = clean(titleEl?.textContent);
       if (!name) continue;
       const values = Array.from(row.querySelectorAll(':scope > ul > li'))
-        .map((v) => clean(v.textContent))
+        .map((value) => clean(value.textContent))
         .filter(Boolean);
       const nutrient: Nutrient = { name };
       if (values[0]) nutrient.amount = values[0];
-      const dv = values.find((v) => v.includes('%'));
-      if (dv && dv !== nutrient.amount) nutrient.dailyValue = dv;
+      const dailyValue = values.find((value) => value.includes('%'));
+      if (dailyValue && dailyValue !== nutrient.amount) nutrient.dailyValue = dailyValue;
       nutrients.push(nutrient);
     }
 

@@ -10,6 +10,13 @@ import { SECRET_TOKENS, type AgentContext } from './types.js';
 const ACTION_TIMEOUT_MS = 10_000;
 const SETTLE_MS = 1_500;
 
+/**
+ * Run a batch of agent actions in order against the live page, returning one
+ * result per action. Each result is also appended to `ctx.actionLog` for the run
+ * report. Never throws for a bad action — a failure comes back as a non-ok
+ * ActionResult. After the batch, pauses briefly so SPA reactions (cart badge,
+ * dropdown results) settle before the agent re-observes.
+ */
 export async function executeActions(
   ctx: AgentContext,
   actions: AgentAction[],
@@ -38,13 +45,21 @@ function resolveSecrets(value: string, ctx: AgentContext): string | null {
     .replaceAll(SECRET_TOKENS.password, ctx.credentials.password);
 }
 
+/**
+ * Execute a single action and classify the outcome. A `wait` action just pauses.
+ * Any element action is resolved through the latest observation's sidecar: an id
+ * with no matching entry returns `no-match` (the agent must observe again), and a
+ * Playwright failure returns `error` with the first line of the message. A `fill`
+ * whose value uses a credential placeholder but has no configured credentials
+ * returns `error`. Never throws.
+ */
 async function executeOne(ctx: AgentContext, action: AgentAction): Promise<ActionResult> {
   if (action.action === 'wait') {
     await ctx.page.waitForTimeout(action.ms);
     return { action: 'wait', status: 'ok' };
   }
 
-  const entry = ctx.observation?.sidecar.find((m) => m.id === action.id);
+  const entry = ctx.observation?.sidecar.find((candidate) => candidate.id === action.id);
   if (!entry) {
     return {
       action: action.action,

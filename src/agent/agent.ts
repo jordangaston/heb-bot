@@ -31,6 +31,13 @@ const SYSTEM_PROMPT = `You are Julia's shopping agent. You drive a grocery web p
 
 When the goal is complete or you cannot proceed, reply in plain text (no tool call) with a short report: what you did, what you added (name, size, price), what you skipped or couldn't do, and why.`;
 
+/**
+ * Build the two-tool shopping agent bound to one run's context. The context is
+ * captured by the tools (they read and mutate `ctx.page`, `ctx.observation`,
+ * etc.), so each agent instance drives exactly one session. Registers the
+ * observation-compaction processor so old page snapshots are stubbed out of the
+ * prompt and the context stays bounded across the loop.
+ */
 export function createShoppingAgent(ctx: AgentContext): Agent {
   return new Agent({
     id: 'julia-shopper',

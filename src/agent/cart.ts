@@ -81,6 +81,7 @@ function extractCartInPage(): CartItem[] {
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
+  /** Collapse runs of whitespace and trim; null/undefined become ''. */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
@@ -133,6 +134,7 @@ function extractCartInPage(): CartItem[] {
     return undefined;
   }
 
+  /** Item name from the row's name hook (text, else title, else aria-label). */
   function nameIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="itemRowDetailsName"]');
     if (!el) return undefined;
@@ -149,6 +151,7 @@ function extractCartInPage(): CartItem[] {
     return match ? Number(match[0]) : undefined;
   }
 
+  /** Per-item price from the row's price hook, as the first "$d.dd" it prints. */
   function priceIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="checkoutItemPrice"]');
     if (!el) return undefined;

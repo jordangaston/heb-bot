@@ -108,12 +108,12 @@ export async function fetchSearchResults(ctx: AgentContext, options: SearchOptio
   for (let pageNum = startPage; ; pageNum++) {
     const url = buildSearchUrl(options, pageNum);
     const pageItems = await extractSearchPage(page, url);
-    const fresh = pageItems.filter((it) => !seen.has(it.productUrl));
+    const fresh = pageItems.filter((item) => !seen.has(item.productUrl));
     console.error(`[search] page ${pageNum}: ${pageItems.length} found, ${fresh.length} new`);
 
-    for (const it of fresh) {
-      seen.add(it.productUrl);
-      items.push(it);
+    for (const item of fresh) {
+      seen.add(item.productUrl);
+      items.push(item);
     }
     pagesWalked++;
 
@@ -187,6 +187,7 @@ function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
+  /** Collapse runs of whitespace and trim; null/undefined become ''. */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
@@ -238,6 +239,7 @@ function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
     return undefined;
   }
 
+  /** Item name from the card's title hook (text, else title, else aria-label). */
   function nameIn(card: ParentNode): string | undefined {
     const el = card.querySelector('[data-qe-id="productTitle"]');
     if (!el) return undefined;

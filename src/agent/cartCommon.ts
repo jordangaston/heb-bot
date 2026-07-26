@@ -90,8 +90,8 @@ export function watchCartMutation(page: Page): CartMutationWatch {
   let status = 0;
   const onResponse = (res: { url(): string; status(): number; request(): { postData(): string | null } }) => {
     if (!/\/graphql/i.test(res.url())) return;
-    const op = (res.request().postData()?.match(/"operationName"\s*:\s*"([^"]+)"/) ?? [])[1] ?? '';
-    if (/cartItem|removeCart|deleteCart/i.test(op)) status = res.status();
+    const operationName = (res.request().postData()?.match(/"operationName"\s*:\s*"([^"]+)"/) ?? [])[1] ?? '';
+    if (/cartItem|removeCart|deleteCart/i.test(operationName)) status = res.status();
   };
   page.on('response', onResponse as never);
   return { status: () => status, stop: () => page.off('response', onResponse as never) };

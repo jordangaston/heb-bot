@@ -13,6 +13,11 @@ import { ensureLoggedIn } from './agent/login.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
+/**
+ * CLI entry: launch the persistent session and ensure it's signed in (running the
+ * agent only if a login is actually needed), printing the outcome. Sets exit code
+ * 1 on failure, 0 otherwise; always closes the browser.
+ */
 async function main() {
   const headed = process.argv.includes('--headed');
 

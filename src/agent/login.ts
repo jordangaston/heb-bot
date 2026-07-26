@@ -166,6 +166,7 @@ function probeLoginSignals(): LoginSignals {
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
+  /** Whether an element takes up space and isn't hidden by CSS. */
   function visible(el: Element): boolean {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
@@ -173,6 +174,7 @@ function probeLoginSignals(): LoginSignals {
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
 
+  /** Lower-cased label text of a control (aria-label, else inner/text content). */
   function label(el: Element): string {
     return (
       el.getAttribute('aria-label') ||
