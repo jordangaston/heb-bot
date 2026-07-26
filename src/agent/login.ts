@@ -80,7 +80,21 @@ function urlKind(rawUrl: string): { onAccountPage: boolean; onAuthPage: boolean 
 
 /** Probe the live page for login signals, then classify. */
 export async function detectLoginState(page: Page): Promise<LoginState> {
-  const signals = await page.evaluate(probeLoginSignals);
+  // A logged-out visit to /my-account bounces to the auth host, so the probe can
+  // race an in-flight redirect and throw "execution context was destroyed"
+  // (seen on slower remote sessions). Let the navigation settle and retry rather
+  // than fail the whole preflight — the post-redirect page is what we want to read.
+  let signals: LoginSignals | undefined;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      signals = await page.evaluate(probeLoginSignals);
+      break;
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      await page.waitForLoadState('domcontentloaded', { timeout: SETTLE_TIMEOUT_MS }).catch(() => {});
+      await page.waitForTimeout(1_000);
+    }
+  }
   console.log(
     `[login] signals: url=${signals.url} password=${signals.hasPasswordField} signOut=${signals.hasSignOut} signIn=${signals.hasSignIn}`,
   );

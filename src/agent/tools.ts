@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { observePage } from './extractor.js';
 import { executeActions } from './executor.js';
 import { AgentAction } from './actions.js';
+import { addProductToCart } from './addToCart.js';
 import { waitForVerificationCode } from './verificationCode.js';
 import type { AgentContext } from './types.js';
 
@@ -105,5 +106,23 @@ export function createAgentTools(ctx: AgentContext) {
     },
   });
 
-  return { observe, act, get_verification_code };
+  const add_to_cart = createTool({
+    id: 'add_to_cart',
+    description:
+      'Add a product to the HEB cart by its absolute product-detail URL, using ' +
+      "HEB's deterministic add-to-cart control. Navigates to the product page, " +
+      'clicks add-to-cart, and verifies the cart count actually increased. ' +
+      'Returns { productUrl, status, detail, cartCountBefore, cartCountAfter }: ' +
+      'status "added" means it was added (verified); "blocked" means the API ' +
+      'rejected it (bot/auth — the session must run on Browserbase); ' +
+      '"not-found"/"unknown"/"error" explain any other outcome in `detail`.',
+    inputSchema: z.object({ productUrl: z.string().url() }),
+    execute: async ({ productUrl }) => {
+      const result = await addProductToCart(ctx.page, productUrl);
+      console.log(`[add_to_cart] ${productUrl} → ${result.status} (${result.detail})`);
+      return result;
+    },
+  });
+
+  return { observe, act, get_verification_code, add_to_cart };
 }
