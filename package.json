@@ -7,6 +7,7 @@
     "add-to-cart": "tsx src/addToCart.ts",
     "login": "tsx src/login.ts",
     "orders": "tsx src/orders.ts",
+    "remove-from-cart": "tsx src/removeFromCart.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

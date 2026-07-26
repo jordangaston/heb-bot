@@ -13,10 +13,9 @@
  *
  * Why verify by the header cart count: the add is a GraphQL `cartItemV2` mutation,
  * so the truthful signal that it worked is the cart growing. We read the count
- * from the header cart button's aria-label ("N items in your cart") before and
- * after and poll for an increase, and we watch the `cartItem*` GraphQL status so a
- * bot/auth rejection (Imperva 401 — see the Browserbase note in `browserbase.ts`)
- * is reported as `blocked` instead of a silent no-op. We never claim success we
+ * before and after and poll for an increase, and we watch the cart-mutation
+ * GraphQL status so a bot/auth rejection (Imperva 401 — see `browserbase.ts`) is
+ * reported as `blocked` instead of a silent no-op. We never claim success we
  * didn't observe.
  *
  * Two scopes, per how the caller found the product:
@@ -26,9 +25,16 @@
  *    the target `productUrl`.
  */
 import type { Locator, Page } from 'playwright-core';
+import {
+  CART_SETTLE_TIMEOUT_MS,
+  clickWithCascade,
+  gotoWithRetry,
+  readCartCount,
+  watchCartMutation,
+} from './cartCommon.js';
 
 /** How long to poll for the cart count to reflect the add before giving up. */
-const VERIFY_TIMEOUT_MS = 8_000;
+const VERIFY_TIMEOUT_MS = CART_SETTLE_TIMEOUT_MS;
 const VERIFY_POLL_MS = 500;
 
 /**
@@ -73,7 +79,7 @@ export interface AddToCartResult {
  * failure comes back as a typed result.
  */
 export async function addProductToCart(page: Page, productUrl: string): Promise<AddToCartResult> {
-  const navigated = await gotoProduct(page, productUrl);
+  const navigated = await gotoWithRetry(page, productUrl, '[data-qe-id="addToCart"]');
   if (!navigated) {
     return { productUrl, status: 'error', detail: `could not load ${productUrl}` };
   }
@@ -120,16 +126,7 @@ function cardForProduct(page: Page, productUrl: string): Locator {
  */
 async function addWithinScope(page: Page, scope: Locator): Promise<AddToCartResult> {
   const before = await readCartCount(page);
-
-  // Watch the cart mutation's HTTP status so a bot/auth rejection is reported as
-  // `blocked` rather than an unexplained no-op.
-  let mutationStatus = 0;
-  const onResponse = (res: { url(): string; status(): number; request(): { postData(): string | null } }) => {
-    if (!/\/graphql/i.test(res.url())) return;
-    const op = (res.request().postData()?.match(/"operationName"\s*:\s*"([^"]+)"/) ?? [])[1] ?? '';
-    if (/cartItem/i.test(op)) mutationStatus = res.status();
-  };
-  page.on('response', onResponse as never);
+  const watch = watchCartMutation(page);
 
   try {
     const found = await findAddButton(scope);
@@ -157,9 +154,9 @@ async function addWithinScope(page: Page, scope: Locator): Promise<AddToCartResu
     }
 
     const after = await pollCartIncrease(page, before);
-    return classify(before, after, mutationStatus, found.selector);
+    return classify(before, after, watch.status(), found.selector);
   } finally {
-    page.off('response', onResponse as never);
+    watch.stop();
   }
 }
 
@@ -210,31 +207,6 @@ async function findAddButton(scope: Locator): Promise<{ locator: Locator; select
   return null;
 }
 
-/**
- * Click through a trust cascade (mirrors AutoApply's `clickSubmitWithCascade`):
- * trusted Playwright click, then force (bypass actionability), then a synthetic
- * `el.click()`. Returns whether any strategy landed.
- */
-async function clickWithCascade(locator: Locator): Promise<boolean> {
-  await locator.scrollIntoViewIfNeeded().catch(() => {});
-  try {
-    await locator.click({ timeout: 5_000 });
-    return true;
-  } catch {
-    try {
-      await locator.click({ timeout: 5_000, force: true });
-      return true;
-    } catch {
-      try {
-        await locator.evaluate((el) => (el as HTMLElement).click());
-        return true;
-      } catch {
-        return false;
-      }
-    }
-  }
-}
-
 /** Poll the cart count until it exceeds `before` or the verify budget elapses. */
 async function pollCartIncrease(page: Page, before: number | null): Promise<number | null> {
   const deadline = Date.now() + VERIFY_TIMEOUT_MS;
@@ -245,37 +217,4 @@ async function pollCartIncrease(page: Page, before: number | null): Promise<numb
     latest = await readCartCount(page);
   }
   return latest;
-}
-
-/** Item count from the header cart button's aria-label ("N items in your cart"). */
-async function readCartCount(page: Page): Promise<number | null> {
-  return page
-    .evaluate(() => {
-      (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
-      const label = document.querySelector('[data-qe-id="headerCartButtonDesktop"]')?.getAttribute('aria-label') ?? '';
-      const match = label.match(/(\d+)\s+items?\s+in your cart/i);
-      return match ? Number(match[1]) : null;
-    })
-    .catch(() => null);
-}
-
-/** Navigate to a product page, retrying the occasional aborted first hit. */
-async function gotoProduct(page: Page, url: string): Promise<boolean> {
-  console.log(`[add-to-cart] goto ${url}`);
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-      await page.waitForLoadState('networkidle', { timeout: VERIFY_TIMEOUT_MS }).catch(() => {});
-      await page.waitForSelector('[data-qe-id="addToCart"]', { timeout: VERIFY_TIMEOUT_MS }).catch(() => {});
-      return true;
-    } catch (err) {
-      const msg = (err as Error).message.split('\n')[0];
-      if (attempt === 3) {
-        console.error(`[add-to-cart] goto failed after ${attempt} attempts: ${msg}`);
-        return false;
-      }
-      await page.waitForTimeout(1_000);
-    }
-  }
-  return false;
 }

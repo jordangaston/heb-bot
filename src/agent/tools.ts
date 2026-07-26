@@ -12,6 +12,7 @@ import { observePage } from './extractor.js';
 import { executeActions } from './executor.js';
 import { AgentAction } from './actions.js';
 import { addProductToCart } from './addToCart.js';
+import { removeProductFromCart } from './removeFromCart.js';
 import { waitForVerificationCode } from './verificationCode.js';
 import type { AgentContext } from './types.js';
 
@@ -124,5 +125,23 @@ export function createAgentTools(ctx: AgentContext) {
     },
   });
 
-  return { observe, act, get_verification_code, add_to_cart };
+  const remove_from_cart = createTool({
+    id: 'remove_from_cart',
+    description:
+      'Remove a product from the HEB cart by its absolute product-detail URL, ' +
+      "using HEB's deterministic remove control on the cart page. Opens the cart, " +
+      'matches the line by product id, clicks remove, and verifies the line is ' +
+      'gone / the cart count dropped. Returns { productUrl, status, detail, ' +
+      'cartCountBefore, cartCountAfter }: status "removed" means it was removed ' +
+      '(verified); "not-in-cart" means no matching line; "blocked" means the API ' +
+      'rejected it (bot/auth — run on Browserbase); "unknown"/"error" otherwise.',
+    inputSchema: z.object({ productUrl: z.string().url() }),
+    execute: async ({ productUrl }) => {
+      const result = await removeProductFromCart(ctx.page, productUrl);
+      console.log(`[remove_from_cart] ${productUrl} → ${result.status} (${result.detail})`);
+      return result;
+    },
+  });
+
+  return { observe, act, get_verification_code, add_to_cart, remove_from_cart };
 }
