@@ -7,6 +7,7 @@
     "cart": "tsx src/cart.ts",
     "login": "tsx src/login.ts",
     "orders": "tsx src/orders.ts",
+    "search": "tsx src/search.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
