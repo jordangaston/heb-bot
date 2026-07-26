@@ -14,6 +14,14 @@
  * omitted when a hook is absent for a given order — we never invent a value. If
  * the card hooks ever disappear, extraction degrades to links-only rather than
  * failing outright.
+ *
+ * Why a second pass for items: the listing card names an order but not what was in
+ * it — that lives on each order's detail page. So after the full list is
+ * collected, we open every `detailUrl` and read its item rows (`itemRow` QA hooks),
+ * again as a plain in-page DOM extraction. The detail rows render eagerly (verified
+ * live), so no scroll/pagination is needed. One detail page failing only empties
+ * that order's `items`; it never aborts the run — a partial enrichment still beats
+ * losing the whole scrape.
  */
 import type { Page } from 'playwright-core';
 import { ensureLoggedIn } from './login.js';
@@ -27,6 +35,22 @@ const SETTLE_TIMEOUT_MS = 8_000;
 
 /** Hard cap on pages walked, so a mis-behaving pager can never loop forever. */
 const MAX_PAGES = 50;
+
+/**
+ * One item within an order, read from the order's detail page. Only `productUrl`
+ * is guaranteed present; every other field appears only when it was reliably
+ * printed on the row — we never invent a value.
+ */
+export interface OrderItem {
+  /** Absolute URL of the item's product page. Always present. */
+  productUrl: string;
+  /** Item name as printed, when present. */
+  name?: string;
+  /** Quantity ordered, when the page states it. */
+  quantity?: number;
+  /** Per-item price as printed, currency symbol included (e.g. "$3.42"), when present. */
+  price?: string;
+}
 
 /**
  * One order from the account's history. Only `detailUrl` is guaranteed present;
@@ -47,6 +71,8 @@ export interface OrderRecord {
   itemCount?: number;
   /** Fulfilment header as printed (e.g. "Curbside at Parmer and Mopac H-E-B"). */
   fulfillment?: string;
+  /** Items in this order. Always present; empty when the detail page yields none or fails. */
+  items: OrderItem[];
 }
 
 /**
@@ -87,8 +113,36 @@ export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[
     }
   }
 
-  console.error(`[orders] done: ${orders.length} orders collected`);
+  console.error(`[orders] list done: ${orders.length} orders collected; fetching items…`);
+
+  // Second pass: enrich each order with its items. Sequential and reusing the one
+  // persistent-context page — the context has a single page, so parallel detail
+  // fetches would fight over it. A single detail page failing (timeout, nav error,
+  // zero rows) only empties that order's items; it must not abort the run.
+  for (let i = 0; i < orders.length; i++) {
+    const order = orders[i];
+    try {
+      order.items = await fetchOrderItems(page, order.detailUrl);
+      console.error(`[orders] items ${i + 1}/${orders.length}: ${order.items.length} items`);
+    } catch (err) {
+      order.items = [];
+      console.error(`[orders] items ${i + 1}/${orders.length}: FAILED — ${(err as Error).message.split('\n')[0]}`);
+    }
+  }
+
+  console.error(`[orders] done: ${orders.length} orders enriched`);
   return orders;
+}
+
+/** Navigate to one order's detail page, let it settle, and extract its items. */
+async function fetchOrderItems(page: Page, detailUrl: string): Promise<OrderItem[]> {
+  console.error(`[orders] goto ${detailUrl}`);
+  await page.goto(detailUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  // Same settle pattern as the listing pages / login: the detail view is
+  // SPA-rendered, so give the network a moment to quiesce but don't fail if it
+  // never fully idles.
+  await page.waitForLoadState('networkidle', { timeout: SETTLE_TIMEOUT_MS }).catch(() => {});
+  return page.evaluate(extractItemsInPage);
 }
 
 /** Navigate to one orders page, let the SPA settle, and extract its orders. */
@@ -191,7 +245,7 @@ function extractOrdersInPage(): OrderRecord[] {
       if (!detailUrl || seen.has(detailUrl)) continue;
       seen.add(detailUrl);
 
-      const record: OrderRecord = { detailUrl };
+      const record: OrderRecord = { detailUrl, items: [] };
       const orderId = orderIdFrom(detailUrl);
       if (orderId) record.orderId = orderId;
       const date = qeText(card, 'orderDetailsDate');
@@ -221,10 +275,94 @@ function extractOrdersInPage(): OrderRecord[] {
     }
     if (seen.has(detailUrl)) continue;
     seen.add(detailUrl);
-    const record: OrderRecord = { detailUrl };
+    const record: OrderRecord = { detailUrl, items: [] };
     const orderId = orderIdFrom(detailUrl);
     if (orderId) record.orderId = orderId;
     orders.push(record);
   }
   return orders;
+}
+
+/**
+ * Runs inside the page. Must stay self-contained: no closures over module
+ * scope, only DOM globals (mirrors `extractOrdersInPage`). Returns every item on
+ * the current order-detail page, each with an absolute `productUrl`.
+ */
+function extractItemsInPage(): OrderItem[] {
+  // esbuild `keepNames` wraps inner functions in a `__name(...)` helper absent
+  // from the page; shim it before any inner function defines (as the extractor does).
+  (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
+
+  function clean(s: string | null | undefined): string {
+    return (s ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  /** Resolve a possibly-relative href to an absolute URL, or undefined if unusable. */
+  function absUrl(href: string | null | undefined): string | undefined {
+    if (!href) return undefined;
+    try {
+      return new URL(href, location.origin).href;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The product-page link for a row: the named item link, else any product link. */
+  function productUrlIn(row: ParentNode): string | undefined {
+    const named = absUrl(row.querySelector('[data-qe-id="itemRowDetailsName"]')?.getAttribute('href'));
+    if (named) return named;
+    for (const anchor of Array.from(row.querySelectorAll('a[href*="/product-detail/"], a[href*="/product"]'))) {
+      const url = absUrl(anchor.getAttribute('href'));
+      if (url) return url;
+    }
+    return undefined;
+  }
+
+  function nameIn(row: ParentNode): string | undefined {
+    const el = row.querySelector('[data-qe-id="itemRowDetailsName"]');
+    if (!el) return undefined;
+    const text = clean(el.textContent) || clean(el.getAttribute('title')) || clean(el.getAttribute('aria-label'));
+    return text || undefined;
+  }
+
+  /** Numeric quantity from the "Qty: N" hook (N may be fractional for weighed items). */
+  function quantityIn(row: ParentNode): number | undefined {
+    const el = row.querySelector('[data-qe-id="orderItemQty"]');
+    if (!el) return undefined;
+    const match = clean(el.textContent).match(/\d+(?:\.\d+)?/);
+    return match ? Number(match[0]) : undefined;
+  }
+
+  function priceIn(row: ParentNode): string | undefined {
+    const el = row.querySelector('[data-qe-id="checkoutItemPrice"]');
+    if (!el) return undefined;
+    const money = clean(el.textContent).match(/\$\s?\d[\d,]*\.\d{2}/);
+    return money ? money[0].replace(/\s+/g, '') : undefined;
+  }
+
+  // Order items are `li[data-qe-id="itemRow"]` inside the order category sections.
+  // Scope to those sections so the page's reorder mini-cart (which renders its own
+  // rows) is never counted as an order item; fall back to every item row only if
+  // the section wrappers are absent.
+  let rows = Array.from(
+    document.querySelectorAll('section[data-testid^="order_details_group"] li[data-qe-id="itemRow"]'),
+  );
+  if (rows.length === 0) {
+    rows = Array.from(document.querySelectorAll('li[data-qe-id="itemRow"]'));
+  }
+
+  const items: OrderItem[] = [];
+  for (const row of rows) {
+    const productUrl = productUrlIn(row);
+    if (!productUrl) continue; // productUrl is the one required field — skip a row without it
+    const item: OrderItem = { productUrl };
+    const name = nameIn(row);
+    if (name) item.name = name;
+    const quantity = quantityIn(row);
+    if (quantity !== undefined) item.quantity = quantity;
+    const price = priceIn(row);
+    if (price) item.price = price;
+    items.push(item);
+  }
+  return items;
 }
