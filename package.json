@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "agent": "tsx src/run.ts",
+    "cart": "tsx src/cart.ts",
     "login": "tsx src/login.ts",
     "orders": "tsx src/orders.ts",
     "typecheck": "tsc --noEmit"
