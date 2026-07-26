@@ -4,8 +4,11 @@
   "type": "module",
   "scripts": {
     "agent": "tsx src/run.ts",
-    "cart": "tsx src/cart.ts",
+    "add-to-cart": "tsx src/addToCart.ts",
     "login": "tsx src/login.ts",
+    "orders": "tsx src/orders.ts",
+    "remove-from-cart": "tsx src/removeFromCart.ts",
+    "cart": "tsx src/cart.ts",
     "orders": "tsx src/orders.ts",
     "search": "tsx src/search.ts",
     "typecheck": "tsc --noEmit"
