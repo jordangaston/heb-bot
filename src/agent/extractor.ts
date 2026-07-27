@@ -36,6 +36,9 @@ interface RawExtraction {
  * maps each element id to a selector. The selector is `[data-jx-id="…"]`, keyed
  * to the attribute the in-page pass stamps on every interactive element. Runs
  * `page.evaluate`, so it needs a live, navigated page.
+ *
+ * @param page - A live, navigated Playwright page to snapshot
+ * @returns The observation: the LLM-facing compact HTML and the host-side sidecar
  */
 export async function observePage(page: Page): Promise<Observation> {
   const raw = await page.evaluate(extractInPage, { MAX_ELEMENTS, MAX_TEXT_CHARS });
@@ -51,6 +54,9 @@ export async function observePage(page: Page): Promise<Observation> {
  * `<text>` summary followed by an `<interactive>` list of every element by id.
  * Inputs print their placeholder and value; buttons/links print their label,
  * suffixed with their card/tile context when that adds product info.
+ *
+ * @param raw - The in-page extraction to render
+ * @returns The compact `<page>` document as a string
  */
 function renderHtml(raw: RawExtraction): string {
   const lines: string[] = [];
@@ -74,12 +80,22 @@ function renderHtml(raw: RawExtraction): string {
   return lines.join('\n');
 }
 
-/** Escape a string for use inside a double-quoted HTML attribute (`&`, `"`, `<`). */
+/**
+ * Escape a string for use inside a double-quoted HTML attribute (`&`, `"`, `<`).
+ *
+ * @param value - The raw attribute value
+ * @returns The escaped value, safe inside double quotes
+ */
 function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
-/** Escape a string for use as HTML text content (`&`, `<`). */
+/**
+ * Escape a string for use as HTML text content (`&`, `<`).
+ *
+ * @param text - The raw text
+ * @returns The escaped text, safe as element content
+ */
 function escapeText(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 }
@@ -87,6 +103,9 @@ function escapeText(text: string): string {
 /**
  * Runs inside the page. Must stay self-contained: no closures over module
  * scope, only the args parameter.
+ *
+ * @param args - Serialized caps: the max elements to collect and max text chars to keep
+ * @returns The raw page extraction (url, title, text, and interactive elements)
  */
 function extractInPage(args: { MAX_ELEMENTS: number; MAX_TEXT_CHARS: number }): RawExtraction {
   // tsx/esbuild `keepNames` wraps inner functions in a `__name(...)` helper
@@ -94,7 +113,12 @@ function extractInPage(args: { MAX_ELEMENTS: number; MAX_TEXT_CHARS: number }): 
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
   const { MAX_ELEMENTS, MAX_TEXT_CHARS } = args;
 
-  /** Whether an element takes up space and isn't hidden by CSS. */
+  /**
+   * Whether an element takes up space and isn't hidden by CSS.
+   *
+   * @param el - The element to test
+   * @returns True when the element is rendered and visible
+   */
   function isVisible(el: Element): boolean {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
@@ -102,12 +126,22 @@ function extractInPage(args: { MAX_ELEMENTS: number; MAX_TEXT_CHARS: number }): 
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
 
-  /** Collapse runs of whitespace and trim; null/undefined become ''. */
+  /**
+   * Collapse runs of whitespace and trim; null/undefined become ''.
+   *
+   * @param s - The raw string, or null/undefined
+   * @returns The whitespace-collapsed, trimmed string
+   */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
 
-  /** Best available label for a control: aria-label, else visible text, else title. */
+  /**
+   * Best available label for a control: aria-label, else visible text, else title.
+   *
+   * @param el - The control element
+   * @returns The chosen label text, or '' when none is available
+   */
   function labelFor(el: Element): string {
     return (
       clean(el.getAttribute('aria-label')) ||
@@ -116,7 +150,12 @@ function extractInPage(args: { MAX_ELEMENTS: number; MAX_TEXT_CHARS: number }): 
     );
   }
 
-  /** Text of the closest card-ish ancestor, so tile buttons carry product context. */
+  /**
+   * Text of the closest card-ish ancestor, so tile buttons carry product context.
+   *
+   * @param el - The interactive element to find context for
+   * @returns The trimmed ancestor text, or '' when there is no suitable card
+   */
   function contextFor(el: Element): string {
     const card = el.closest('li, article, [class*="card" i], [class*="tile" i], [data-qa]');
     if (!card || card.contains(document.body)) return '';

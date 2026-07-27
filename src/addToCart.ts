@@ -32,7 +32,11 @@ console.log = (...args: unknown[]) => console.error(...args);
 
 const USAGE = 'usage: npm run add-to-cart -- <productUrl> [<productUrl> ...]   (or pipe scraper JSON / URLs on stdin)';
 
-/** Read all of stdin when it isn't a terminal; '' when nothing is piped. */
+/**
+ * Read all of stdin when it isn't a terminal; '' when nothing is piped.
+ *
+ * @returns The full stdin contents as UTF-8, or '' when stdin is a TTY
+ */
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
   const chunks: Buffer[] = [];
@@ -40,7 +44,12 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** Pull product URLs out of piped input: a scraper JSON array, or bare URLs. */
+/**
+ * Pull product URLs out of piped input: a scraper JSON array, or bare URLs.
+ *
+ * @param text - The raw stdin contents
+ * @returns The extracted absolute product URLs (empty when none are found)
+ */
 function urlsFromStdin(text: string): string[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
@@ -60,6 +69,9 @@ function urlsFromStdin(text: string): string[] {
 /**
  * Establish login, tolerating the logged-out redirect race on remote sessions by
  * retrying if the whole call throws (detectLoginState is also hardened for this).
+ *
+ * @param ctx - The run context whose page is signed in
+ * @returns The login outcome from the first attempt that completes
  */
 async function login(ctx: AgentContext) {
   for (let attempt = 1; attempt <= 3; attempt++) {

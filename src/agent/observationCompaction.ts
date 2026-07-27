@@ -15,7 +15,12 @@ interface Position {
 
 type PromptMessage = { content?: unknown };
 
-/** Locate every `observe` tool-result part in the prompt, in message/part order. */
+/**
+ * Locate every `observe` tool-result part in the prompt, in message/part order.
+ *
+ * @param prompt - The message list to scan
+ * @returns The position of each `observe` result, in message then part order
+ */
 function findObservationPositions(prompt: PromptMessage[]): Position[] {
   const positions: Position[] = [];
   for (let messageIndex = 0; messageIndex < prompt.length; messageIndex++) {
@@ -34,6 +39,9 @@ function findObservationPositions(prompt: PromptMessage[]): Position[] {
 /**
  * The `"messageIndex:partIndex"` key of every observation except the latest —
  * i.e. the ones to compact. Empty when there is one observation or none.
+ *
+ * @param positions - The positions of all `observe` results, in order
+ * @returns The set of `"messageIndex:partIndex"` keys to compact
  */
 function staleKeys(positions: Position[]): Set<string> {
   if (positions.length <= 1) return new Set();
@@ -49,6 +57,9 @@ function staleKeys(positions: Position[]): Set<string> {
  * Return a copy of the prompt with every superseded `observe` result replaced by
  * a short marker, leaving only the latest observation's full HTML. Returns the
  * prompt unchanged (same reference) when there is nothing to compact.
+ *
+ * @param prompt - The message list to compact
+ * @returns A compacted copy of the prompt, or the original when nothing is stale
  */
 function stripStaleObservations(prompt: PromptMessage[]): PromptMessage[] {
   const toStrip = staleKeys(findObservationPositions(prompt));
@@ -68,7 +79,12 @@ function stripStaleObservations(prompt: PromptMessage[]): PromptMessage[] {
 export class ObservationCompactionProcessor implements Processor {
   readonly id = 'observation-compaction';
 
-  /** Mastra hook: compact stale observations out of the prompt before each LLM call. */
+  /**
+   * Mastra hook: compact stale observations out of the prompt before each LLM call.
+   *
+   * @param prompt - The outgoing request's message list, destructured from the Mastra args
+   * @returns The request result carrying the compacted prompt
+   */
   processLLMRequest({ prompt }: ProcessLLMRequestArgs): ProcessLLMRequestResult {
     return { prompt: stripStaleObservations(prompt as PromptMessage[]) } as ProcessLLMRequestResult;
   }

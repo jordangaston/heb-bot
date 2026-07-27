@@ -16,6 +16,10 @@ const SETTLE_MS = 1_500;
  * report. Never throws for a bad action — a failure comes back as a non-ok
  * ActionResult. After the batch, pauses briefly so SPA reactions (cart badge,
  * dropdown results) settle before the agent re-observes.
+ *
+ * @param ctx - The run context; its page is acted on and its `actionLog` is appended to
+ * @param actions - The ordered batch of actions to run
+ * @returns One result per action, in the same order
  */
 export async function executeActions(
   ctx: AgentContext,
@@ -36,6 +40,10 @@ export async function executeActions(
  * Swap credential placeholder tokens for the real secret held in ctx. Returns
  * null if a token is used but no credentials are configured. A plain value with
  * no token passes through unchanged.
+ *
+ * @param value - The raw fill value, possibly containing credential placeholder tokens
+ * @param ctx - The run context holding the real credentials
+ * @returns The value with tokens substituted, or null when a token is used without configured credentials
  */
 function resolveSecrets(value: string, ctx: AgentContext): string | null {
   if (!value.includes('{{')) return value;
@@ -52,6 +60,10 @@ function resolveSecrets(value: string, ctx: AgentContext): string | null {
  * Playwright failure returns `error` with the first line of the message. A `fill`
  * whose value uses a credential placeholder but has no configured credentials
  * returns `error`. Never throws.
+ *
+ * @param ctx - The run context; its page is acted on and its latest observation resolves the id
+ * @param action - The single validated action to execute
+ * @returns The classified result (`ok`, `no-match`, or `error`)
  */
 async function executeOne(ctx: AgentContext, action: AgentAction): Promise<ActionResult> {
   if (action.action === 'wait') {

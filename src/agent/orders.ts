@@ -137,6 +137,10 @@ export interface OrderRecord {
  * orders as one array. Throws if login could not be established — the caller
  * (the CLI) turns that into a non-zero exit — so a returned array always
  * reflects a genuinely authenticated scrape.
+ *
+ * @param ctx - The run context; its `page` is navigated and its login is ensured
+ * @returns Every order in the account's history, enriched with items and product details
+ * @throws If login could not be established
  */
 export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[]> {
   const outcome = await ensureLoggedIn(ctx);
@@ -157,6 +161,9 @@ export async function fetchOrderHistory(ctx: AgentContext): Promise<OrderRecord[
  * filled). Stops at the first page that yields no new order — the pager clamps an
  * out-of-range page to the last real one, so a repeat page marks the end — and is
  * backstopped by the MAX_PAGES cap. Dedupes across pages by detail URL.
+ *
+ * @param page - The shared, persistent-context page walked across order pages
+ * @returns The collected orders, each with an empty `items` array not yet filled
  */
 async function collectOrderList(page: Page): Promise<OrderRecord[]> {
   const orders: OrderRecord[] = [];
@@ -190,6 +197,9 @@ async function collectOrderList(page: Page): Promise<OrderRecord[]> {
  * single page, so parallel detail fetches would fight over it. A single detail
  * page failing (timeout, nav error, zero rows) only empties that order's items;
  * it never aborts the run.
+ *
+ * @param page - The shared, persistent-context page reused for each detail fetch
+ * @param orders - The orders to enrich; each order's `items` is set in place
  */
 async function enrichOrdersWithItems(page: Page, orders: OrderRecord[]): Promise<void> {
   for (let i = 0; i < orders.length; i++) {
@@ -214,6 +224,9 @@ async function enrichOrdersWithItems(page: Page, orders: OrderRecord[]): Promise
  * it got and the next run resumes almost cold-free. Sequential and reusing the one
  * page, for the same reason as the items pass; one product page failing leaves
  * those items without `details` and never aborts the run.
+ *
+ * @param page - The shared, persistent-context page reused for each product fetch
+ * @param orders - The orders whose items are enriched; each item's `details` is set in place
  */
 async function enrichItemsWithProductDetails(page: Page, orders: OrderRecord[]): Promise<void> {
   const itemsByUrl = new Map<string, OrderItem[]>();
@@ -270,6 +283,10 @@ async function enrichItemsWithProductDetails(page: Page, orders: OrderRecord[]):
  * Navigate to one product page, expand its detail accordions so their panels are
  * in the DOM, and extract the product's details. Mirrors the settle pattern used
  * for orders and items.
+ *
+ * @param page - The shared, persistent-context page navigated to the product
+ * @param productUrl - Absolute URL of the product page to read
+ * @returns The extracted product details
  */
 async function fetchProductDetails(page: Page, productUrl: string): Promise<ProductDetails> {
   console.error(`[orders] goto ${productUrl}`);
@@ -283,6 +300,8 @@ async function fetchProductDetails(page: Page, productUrl: string): Promise<Prod
  * Expand any collapsed HEB product-detail accordion so its panel (nutrition,
  * ingredients, allergens) is present in the DOM before extraction. No-op when the
  * panels are already open (the common case).
+ *
+ * @param page - The product page whose detail accordions should be expanded
  */
 async function revealProductAccordions(page: Page): Promise<void> {
   const expanded = await page
@@ -299,7 +318,13 @@ async function revealProductAccordions(page: Page): Promise<void> {
   if (expanded > 0) await page.waitForTimeout(400);
 }
 
-/** Navigate to one order's detail page, let it settle, and extract its items. */
+/**
+ * Navigate to one order's detail page, let it settle, and extract its items.
+ *
+ * @param page - The shared, persistent-context page navigated to the order
+ * @param detailUrl - Absolute URL of the order's detail page
+ * @returns The items on that order-detail page
+ */
 async function fetchOrderItems(page: Page, detailUrl: string): Promise<OrderItem[]> {
   console.error(`[orders] goto ${detailUrl}`);
   await page.goto(detailUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -310,7 +335,13 @@ async function fetchOrderItems(page: Page, detailUrl: string): Promise<OrderItem
   return page.evaluate(extractItemsInPage);
 }
 
-/** Navigate to one orders page, let the SPA settle, and extract its orders. */
+/**
+ * Navigate to one orders page, let the SPA settle, and extract its orders.
+ *
+ * @param page - The shared, persistent-context page navigated to the list
+ * @param url - The order-history page URL (carrying its `page` query param)
+ * @returns The orders found on that list page
+ */
 async function extractOrdersPage(page: Page, url: string): Promise<OrderRecord[]> {
   console.error(`[orders] goto ${url}`);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -323,18 +354,30 @@ async function extractOrdersPage(page: Page, url: string): Promise<OrderRecord[]
 /**
  * Runs inside the page. Must stay self-contained: no closures over module
  * scope, only DOM globals (mirrors `extractInPage` / `probeLoginSignals`).
+ *
+ * @returns Every order found on the current list page (deduped by detail URL)
  */
 function extractOrdersInPage(): OrderRecord[] {
   // esbuild `keepNames` wraps inner functions in a `__name(...)` helper absent
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
-  /** Collapse runs of whitespace and trim; null/undefined become ''. */
+  /**
+   * Collapse runs of whitespace and trim; null/undefined become ''.
+   *
+   * @param s - The raw string, or null/undefined
+   * @returns The whitespace-collapsed, trimmed string
+   */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
 
-  /** An anchor points at a specific order's detail page (not the list itself). */
+  /**
+   * An anchor points at a specific order's detail page (not the list itself).
+   *
+   * @param href - The anchor's raw href (relative or absolute)
+   * @returns True when the href resolves to an order-detail page
+   */
   function isOrderDetailHref(href: string): boolean {
     try {
       const parsed = new URL(href, location.origin);
@@ -351,7 +394,12 @@ function extractOrdersInPage(): OrderRecord[] {
     }
   }
 
-  /** The id segment of the detail URL, when it looks like an order id. */
+  /**
+   * The id segment of the detail URL, when it looks like an order id.
+   *
+   * @param detailUrl - The order's absolute detail URL
+   * @returns The last path segment when it contains a digit, else undefined
+   */
   function orderIdFrom(detailUrl: string): string | undefined {
     try {
       const segments = new URL(detailUrl).pathname.split('/').filter(Boolean);
@@ -362,7 +410,12 @@ function extractOrdersInPage(): OrderRecord[] {
     }
   }
 
-  /** Absolute URL of the first order-detail link inside `root`, if any. */
+  /**
+   * Absolute URL of the first order-detail link inside `root`, if any.
+   *
+   * @param root - The element/subtree to search for a detail link
+   * @returns The first order-detail link's absolute URL, or undefined when none
+   */
   function detailUrlIn(root: ParentNode): string | undefined {
     for (const anchor of Array.from(root.querySelectorAll('a[href]'))) {
       const href = anchor.getAttribute('href');
@@ -376,7 +429,13 @@ function extractOrdersInPage(): OrderRecord[] {
     return undefined;
   }
 
-  /** Cleaned text of the QA-hook element with this `data-qe-id`, or ''. */
+  /**
+   * Cleaned text of the QA-hook element with this `data-qe-id`, or ''.
+   *
+   * @param root - The element/subtree to search within
+   * @param id - The `data-qe-id` value to match
+   * @returns The element's cleaned text, or '' when no such element exists
+   */
   function qeText(root: ParentNode, id: string): string {
     const el = root.querySelector(`[data-qe-id="${id}"]`);
     return el ? clean(el.textContent) : '';
@@ -386,6 +445,9 @@ function extractOrdersInPage(): OrderRecord[] {
    * Amount and item count from the total hook. That element also carries the
    * status line ("Total: $176.79, 33 items Status: Picked up"), so cut at
    * "Status:" first to keep the status text out of the amount/count parse.
+   *
+   * @param root - The order card to read the total hook from
+   * @returns The parsed total and item count; either field is absent when unparsed
    */
   function totalAndItems(root: ParentNode): { total?: string; itemCount?: number } {
     const el = root.querySelector('[data-qe-id="orderDetailsTotal"]');
@@ -453,18 +515,30 @@ function extractOrdersInPage(): OrderRecord[] {
  * Runs inside the page. Must stay self-contained: no closures over module
  * scope, only DOM globals (mirrors `extractOrdersInPage`). Returns every item on
  * the current order-detail page, each with an absolute `productUrl`.
+ *
+ * @returns Every item on the current order-detail page, each with an absolute `productUrl`
  */
 function extractItemsInPage(): OrderItem[] {
   // esbuild `keepNames` wraps inner functions in a `__name(...)` helper absent
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
-  /** Collapse runs of whitespace and trim; null/undefined become ''. */
+  /**
+   * Collapse runs of whitespace and trim; null/undefined become ''.
+   *
+   * @param s - The raw string, or null/undefined
+   * @returns The whitespace-collapsed, trimmed string
+   */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
 
-  /** Resolve a possibly-relative href to an absolute URL, or undefined if unusable. */
+  /**
+   * Resolve a possibly-relative href to an absolute URL, or undefined if unusable.
+   *
+   * @param href - The raw href (relative or absolute), or null/undefined
+   * @returns The absolute URL, or undefined when the href is missing or unparseable
+   */
   function absUrl(href: string | null | undefined): string | undefined {
     if (!href) return undefined;
     try {
@@ -474,7 +548,12 @@ function extractItemsInPage(): OrderItem[] {
     }
   }
 
-  /** The product-page link for a row: the named item link, else any product link. */
+  /**
+   * The product-page link for a row: the named item link, else any product link.
+   *
+   * @param row - The order item's row element
+   * @returns The item's absolute product URL, or undefined when the row has none
+   */
   function productUrlIn(row: ParentNode): string | undefined {
     const named = absUrl(row.querySelector('[data-qe-id="itemRowDetailsName"]')?.getAttribute('href'));
     if (named) return named;
@@ -485,7 +564,12 @@ function extractItemsInPage(): OrderItem[] {
     return undefined;
   }
 
-  /** Item name from the row's name hook (text, else title, else aria-label). */
+  /**
+   * Item name from the row's name hook (text, else title, else aria-label).
+   *
+   * @param row - The order item's row element
+   * @returns The item name, or undefined when the row has no name hook/text
+   */
   function nameIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="itemRowDetailsName"]');
     if (!el) return undefined;
@@ -493,7 +577,12 @@ function extractItemsInPage(): OrderItem[] {
     return text || undefined;
   }
 
-  /** Numeric quantity from the "Qty: N" hook (N may be fractional for weighed items). */
+  /**
+   * Numeric quantity from the "Qty: N" hook (N may be fractional for weighed items).
+   *
+   * @param row - The order item's row element
+   * @returns The quantity, or undefined when the row states none
+   */
   function quantityIn(row: ParentNode): number | undefined {
     const el = row.querySelector('[data-qe-id="orderItemQty"]');
     if (!el) return undefined;
@@ -501,7 +590,12 @@ function extractItemsInPage(): OrderItem[] {
     return match ? Number(match[0]) : undefined;
   }
 
-  /** Per-item price from the row's price hook, as the first "$d.dd" it prints. */
+  /**
+   * Per-item price from the row's price hook, as the first "$d.dd" it prints.
+   *
+   * @param row - The order item's row element
+   * @returns The price as printed, or undefined when the row has no price
+   */
   function priceIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="checkoutItemPrice"]');
     if (!el) return undefined;
@@ -541,25 +635,41 @@ function extractItemsInPage(): OrderItem[] {
  * only DOM globals (mirrors `extractItemsInPage`). Reads the current product page.
  * `productId` (from the URL) is always set; every other field is filled only when
  * the page reliably prints it — omitted rather than guessed.
+ *
+ * @returns The current product's details; `productId` always set, other fields when printed
  */
 function extractProductDetailsInPage(): ProductDetails {
   // esbuild `keepNames` wraps inner functions in a `__name(...)` helper absent
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
-  /** Collapse runs of whitespace and trim; null/undefined become ''. */
+  /**
+   * Collapse runs of whitespace and trim; null/undefined become ''.
+   *
+   * @param s - The raw string, or null/undefined
+   * @returns The whitespace-collapsed, trimmed string
+   */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
 
-  /** Decode HTML entities (JSON-LD strings arrive with `&bull;`, `&amp;`, …). */
+  /**
+   * Decode HTML entities (JSON-LD strings arrive with `&bull;`, `&amp;`, …).
+   *
+   * @param s - The entity-encoded string
+   * @returns The decoded, cleaned text
+   */
   function decodeEntities(s: string): string {
     const el = document.createElement('textarea');
     el.innerHTML = s;
     return clean(el.value);
   }
 
-  /** HEB product id: the trailing numeric segment of the product URL path. */
+  /**
+   * HEB product id: the trailing numeric segment of the product URL path.
+   *
+   * @returns The trailing numeric id, or the raw last segment when it has no digits
+   */
   function productIdFromPath(): string {
     const segments = location.pathname.split('/').filter(Boolean);
     const last = segments[segments.length - 1] ?? '';
@@ -567,7 +677,11 @@ function extractProductDetailsInPage(): ProductDetails {
     return digits ? digits[0] : last;
   }
 
-  /** brand/description from the page's JSON-LD Product node, when present. */
+  /**
+   * brand/description from the page's JSON-LD Product node, when present.
+   *
+   * @returns The Product node's description/brand, or undefined when there is no Product node
+   */
   function productLd(): { description?: string; brand?: string } | undefined {
     for (const script of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
       let data: unknown;
@@ -601,6 +715,9 @@ function extractProductDetailsInPage(): ProductDetails {
    * Text of the `product-detail-content` block whose heading matches `labelRe`,
    * with the heading label stripped off the front. HEB gives ingredients and
    * allergens their own such block, keyed by a plain heading.
+   *
+   * @param labelRe - Pattern the block's heading must match
+   * @returns The block's text with the heading stripped, or undefined when no block matches
    */
   function contentBlock(labelRe: RegExp): string | undefined {
     for (const block of Array.from(document.querySelectorAll('[data-component="product-detail-content"]'))) {
@@ -613,7 +730,12 @@ function extractProductDetailsInPage(): ProductDetails {
     return undefined;
   }
 
-  /** Fallback description: the content following a "Description" heading. */
+  /**
+   * Fallback description: the content following a "Description" heading.
+   *
+   * @param labelRe - Pattern the heading text must match
+   * @returns The text of the elements after the matching heading, or undefined when none
+   */
   function headingSection(labelRe: RegExp): string | undefined {
     const heading = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6')).find(
       (candidate) => labelRe.test(clean(candidate.textContent)) && clean(candidate.textContent).length < 40,
@@ -626,7 +748,11 @@ function extractProductDetailsInPage(): ProductDetails {
     return clean(text) || undefined;
   }
 
-  /** Package size parsed from the product title's trailing segment, when it reads as a unit. */
+  /**
+   * Package size parsed from the product title's trailing segment, when it reads as a unit.
+   *
+   * @returns The size/unit tail of the title, or undefined when the tail isn't a unit
+   */
   function sizeFromTitle(): string | undefined {
     const title =
       clean(document.querySelector('[data-qe-id="productTitle"]')?.textContent) ||
@@ -638,7 +764,11 @@ function extractProductDetailsInPage(): ProductDetails {
     return unit.test(tail) ? tail : undefined;
   }
 
-  /** The nutrition-facts panel, when the page prints one with at least one row. */
+  /**
+   * The nutrition-facts panel, when the page prints one with at least one row.
+   *
+   * @returns The parsed nutrition facts, or undefined when the panel is absent or empty
+   */
   function extractNutrition(): ProductDetails['nutrition'] {
     const nf = document.querySelector('[data-qe-id="nutritionFacts"]');
     if (!nf) return undefined;

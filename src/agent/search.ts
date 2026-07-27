@@ -85,6 +85,11 @@ export interface SearchOptions {
  * array. Throws if login could not be established — the caller (the CLI) turns
  * that into a non-zero exit — so a returned array always reflects a genuinely
  * authenticated scrape. Returns an empty array when the search has no results.
+ *
+ * @param ctx - The run context; its `page` is navigated and its login is ensured
+ * @param options - The search request (query plus optional sort/filters/page)
+ * @returns The result items across all walked pages; empty when there are no results
+ * @throws If login could not be established
  */
 export async function fetchSearchResults(ctx: AgentContext, options: SearchOptions): Promise<SearchItem[]> {
   const outcome = await ensureLoggedIn(ctx);
@@ -129,7 +134,13 @@ export async function fetchSearchResults(ctx: AgentContext, options: SearchOptio
   return items;
 }
 
-/** Build a search URL from the options and a page number, encoding every param. */
+/**
+ * Build a search URL from the options and a page number, encoding every param.
+ *
+ * @param options - The search request (query, sort keys, and extra filters)
+ * @param pageNum - The 1-based page number to request
+ * @returns The fully-encoded search URL
+ */
 function buildSearchUrl(options: SearchOptions, pageNum: number): string {
   const params = new URLSearchParams();
   params.set('q', options.query);
@@ -146,6 +157,10 @@ function buildSearchUrl(options: SearchOptions, pageNum: number): string {
  * retried a bounded number of times; if it still fails, this page yields `[]`
  * rather than aborting the whole walk — the caller treats an empty page as the
  * stop condition.
+ *
+ * @param page - The Playwright page to navigate and extract from
+ * @param url - The results-page URL to load
+ * @returns The result items on the page; empty when navigation fails or nothing matched
  */
 async function extractSearchPage(page: Page, url: string): Promise<SearchItem[]> {
   console.error(`[search] goto ${url}`);
@@ -181,18 +196,30 @@ async function extractSearchPage(page: Page, url: string): Promise<SearchItem[]>
  * Runs inside the page. Must stay self-contained: no closures over module scope,
  * only DOM globals (mirrors `extractCartInPage`). Returns every result card that
  * carries both guaranteed fields, plus a count of cards skipped for missing one.
+ *
+ * @returns The extracted `items` plus the `skipped` count of incomplete cards
  */
 function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
   // esbuild `keepNames` wraps inner functions in a `__name(...)` helper absent
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
-  /** Collapse runs of whitespace and trim; null/undefined become ''. */
+  /**
+   * Collapse runs of whitespace and trim; null/undefined become ''.
+   *
+   * @param s - The raw string, or null/undefined
+   * @returns The whitespace-collapsed, trimmed string
+   */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
 
-  /** Resolve a possibly-relative href to an absolute URL, or undefined if unusable. */
+  /**
+   * Resolve a possibly-relative href to an absolute URL, or undefined if unusable.
+   *
+   * @param href - The raw href (relative or absolute), or null/undefined
+   * @returns The absolute URL, or undefined when the href is missing or unparseable
+   */
   function absUrl(href: string | null | undefined): string | undefined {
     if (!href) return undefined;
     try {
@@ -202,12 +229,22 @@ function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
     }
   }
 
-  /** A src we should not trust as the real image (inline data or a spacer/placeholder). */
+  /**
+   * A src we should not trust as the real image (inline data or a spacer/placeholder).
+   *
+   * @param src - The image src to test
+   * @returns True when the src is inline data or a known placeholder/spacer
+   */
   function isPlaceholder(src: string): boolean {
     return src.startsWith('data:') || /1x1|placeholder|blank|spacer|transparent/i.test(src);
   }
 
-  /** The product-page link for a card: the first product-detail anchor within it. */
+  /**
+   * The product-page link for a card: the first product-detail anchor within it.
+   *
+   * @param card - The result-card node to search
+   * @returns The card's absolute product URL, or undefined when none
+   */
   function productUrlIn(card: ParentNode): string | undefined {
     for (const anchor of Array.from(card.querySelectorAll('a[href*="/product-detail/"], a[href*="/product"]'))) {
       const url = absUrl(anchor.getAttribute('href'));
@@ -221,6 +258,9 @@ function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
    * back to lazy-load attributes (`data-src`, then the first `srcset` entry) when
    * `src` is a placeholder — so a not-yet-loaded image still yields a real URL
    * (mirrors `imageUrlIn` in the cart extractor).
+   *
+   * @param card - The result-card node to search
+   * @returns The absolute image URL, or undefined when none is usable
    */
   function imageUrlIn(card: ParentNode): string | undefined {
     const img =
@@ -239,7 +279,12 @@ function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
     return undefined;
   }
 
-  /** Item name from the card's title hook (text, else title, else aria-label). */
+  /**
+   * Item name from the card's title hook (text, else title, else aria-label).
+   *
+   * @param card - The result-card node to read the title hook from
+   * @returns The item name, or undefined when the card has no name hook/text
+   */
   function nameIn(card: ParentNode): string | undefined {
     const el = card.querySelector('[data-qe-id="productTitle"]');
     if (!el) return undefined;
@@ -251,6 +296,9 @@ function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
    * Price as printed. Prefers the explicit sale/current-price element so a
    * struck-through list price never wins, then falls back to the first money in
    * the whole price block.
+   *
+   * @param card - The result-card node to search
+   * @returns The price as printed (currency included), or undefined when absent
    */
   function priceIn(card: ParentNode): string | undefined {
     const el =
@@ -265,6 +313,9 @@ function extractSearchInPage(): { items: SearchItem[]; skipped: number } {
    * Package size parsed from the title's trailing segment, when it reads as a
    * unit (HEB titles print size after the last comma, e.g. "…, 1 gal"). There is
    * no dedicated size hook on the card, so this is the only reliable source.
+   *
+   * @param card - The result-card node whose title is parsed
+   * @returns The package size/unit, or undefined when the tail isn't a unit
    */
   function sizeIn(card: ParentNode): string | undefined {
     const title = clean(card.querySelector('[data-qe-id="productTitle"]')?.textContent);

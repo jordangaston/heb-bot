@@ -20,7 +20,12 @@ export interface BrowserSession {
   close: () => Promise<void>;
 }
 
-/** Launch the stealth Chromium against the persistent profile and hand back its page. */
+/**
+ * Launch the stealth Chromium against the persistent profile and hand back its page.
+ *
+ * @param headed - When true, run the browser headed (visible); otherwise headless
+ * @returns The session: its `page` and a `close` that shuts the context down
+ */
 export async function launchSession(headed: boolean): Promise<BrowserSession> {
   const { launchPersistentContext } = await import('cloakbrowser');
   const context = await launchPersistentContext({
@@ -36,6 +41,10 @@ export async function launchSession(headed: boolean): Promise<BrowserSession> {
  * Build an AgentContext from the current page plus env-held secrets. Absent
  * credentials disable login; an absent Gmail app password makes OTP retrieval
  * fall back to a manual terminal prompt.
+ *
+ * @param page - The live page the agent will drive
+ * @param goal - What the agent is being asked to accomplish
+ * @returns The assembled context (page, goal, env secrets, empty observation/log)
  */
 export function buildAgentContext(page: Page, goal: string): AgentContext {
   const credentials =

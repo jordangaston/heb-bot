@@ -22,7 +22,11 @@ const CACHE_FILE = resolve('.heb-cache/products.json');
 /** In-memory view of the cache: product id → its details. */
 export type ProductCache = Map<string, ProductDetails>;
 
-/** Load the on-disk cache; an empty map when it is absent or unreadable. */
+/**
+ * Load the on-disk cache; an empty map when it is absent or unreadable.
+ *
+ * @returns The product cache read from disk, or an empty map on any failure
+ */
 export function loadProductCache(): ProductCache {
   try {
     if (!existsSync(CACHE_FILE)) return new Map();
@@ -33,7 +37,11 @@ export function loadProductCache(): ProductCache {
   }
 }
 
-/** Persist the cache atomically, creating the directory on first write. */
+/**
+ * Persist the cache atomically, creating the directory on first write.
+ *
+ * @param cache - The in-memory product cache to write to disk
+ */
 export function saveProductCache(cache: ProductCache): void {
   mkdirSync(dirname(CACHE_FILE), { recursive: true });
   const obj: Record<string, ProductDetails> = {};
@@ -47,6 +55,9 @@ export function saveProductCache(cache: ProductCache): void {
  * HEB product id from a product URL: the trailing numeric path segment (matching
  * the in-page `productId` the extractor records). Undefined when the URL carries
  * no numeric id, so such products are simply never cached.
+ *
+ * @param productUrl - The product URL to read the id from
+ * @returns The trailing numeric id, or undefined when the URL has none
  */
 export function productIdFromUrl(productUrl: string): string | undefined {
   try {

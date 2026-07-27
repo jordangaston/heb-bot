@@ -47,6 +47,9 @@ export interface LoginSignals {
  * strongest logged-out signal (it *is* the login form); being bounced to an auth
  * page is logged-out; staying on the account page is logged-in; the sign-out /
  * sign-in text signals break remaining ties; anything else is left to the agent.
+ *
+ * @param signals - The presence-only DOM signals from the in-page probe
+ * @returns The classified login state
  */
 export function classifyLoginState(signals: LoginSignals): LoginState {
   const { onAccountPage, onAuthPage } = urlKind(signals.url);
@@ -62,6 +65,9 @@ export function classifyLoginState(signals: LoginSignals): LoginState {
  * Bucket a URL by host/path: whether it's the HEB account section (logged-in
  * lands here) or a login/auth page (logged-out gets bounced here). Pure; an
  * unparseable URL buckets as neither.
+ *
+ * @param rawUrl - The URL to classify
+ * @returns Flags for whether the URL is the account section and/or an auth page
  */
 function urlKind(rawUrl: string): { onAccountPage: boolean; onAuthPage: boolean } {
   let host: string;
@@ -78,7 +84,13 @@ function urlKind(rawUrl: string): { onAccountPage: boolean; onAuthPage: boolean 
   return { onAccountPage, onAuthPage };
 }
 
-/** Probe the live page for login signals, then classify. */
+/**
+ * Probe the live page for login signals, then classify.
+ *
+ * @param page - The live page to probe (assumed already on/redirected from /my-account)
+ * @returns The classified login state
+ * @throws If the in-page probe still fails after three retry attempts
+ */
 export async function detectLoginState(page: Page): Promise<LoginState> {
   // A logged-out visit to /my-account bounces to the auth host, so the probe can
   // race an in-flight redirect and throw "execution context was destroyed"
@@ -106,6 +118,9 @@ export async function detectLoginState(page: Page): Promise<LoginState> {
  * Returns which of the three outcomes occurred; never throws for an expected
  * failure (missing credentials, agent couldn't finish) — those come back as
  * `failed` with a human-readable detail.
+ *
+ * @param ctx - The run context; its page is navigated and its credentials/goal are used to log in
+ * @returns Which of the three outcomes occurred, each with a human-readable detail
  */
 export async function ensureLoggedIn(ctx: AgentContext): Promise<LoginOutcome> {
   const { page } = ctx;
@@ -147,7 +162,12 @@ export async function ensureLoggedIn(ctx: AgentContext): Promise<LoginOutcome> {
   };
 }
 
-/** Navigate to the account page, let it settle, and detect state. */
+/**
+ * Navigate to the account page, let it settle, and detect state.
+ *
+ * @param page - The page to navigate and probe
+ * @returns The detected login state after the page settles
+ */
 async function gotoAndDetect(page: Page): Promise<LoginState> {
   console.log(`[login] goto ${MY_ACCOUNT_URL}`);
   await page.goto(MY_ACCOUNT_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -160,13 +180,20 @@ async function gotoAndDetect(page: Page): Promise<LoginState> {
 /**
  * Runs inside the page. Must stay self-contained: no closures over module
  * scope, only DOM globals (mirrors the extractor's in-page function).
+ *
+ * @returns The presence-only login signals read from the current DOM
  */
 function probeLoginSignals(): LoginSignals {
   // esbuild `keepNames` wraps inner functions in a `__name(...)` helper absent
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
-  /** Whether an element takes up space and isn't hidden by CSS. */
+  /**
+   * Whether an element takes up space and isn't hidden by CSS.
+   *
+   * @param el - The element to test
+   * @returns True when the element is rendered and visible
+   */
   function visible(el: Element): boolean {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
@@ -174,7 +201,12 @@ function probeLoginSignals(): LoginSignals {
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
 
-  /** Lower-cased label text of a control (aria-label, else inner/text content). */
+  /**
+   * Lower-cased label text of a control (aria-label, else inner/text content).
+   *
+   * @param el - The control element
+   * @returns The control's label text, lower-cased
+   */
   function label(el: Element): string {
     return (
       el.getAttribute('aria-label') ||

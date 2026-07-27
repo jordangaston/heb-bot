@@ -77,6 +77,10 @@ export interface AddToCartResult {
  * main add-to-cart control. `productUrl` should be an absolute HEB product-detail
  * URL (as emitted by the search/orders/cart scrapers). Never throws — every
  * failure comes back as a typed result.
+ *
+ * @param page - The live page (a Browserbase session, for the cart API to accept the write)
+ * @param productUrl - Absolute HEB product-detail URL to add
+ * @returns A typed result describing the outcome (added/blocked/not-found/unknown/error)
  */
 export async function addProductToCart(page: Page, productUrl: string): Promise<AddToCartResult> {
   const navigated = await gotoWithRetry(page, productUrl, '[data-qe-id="addToCart"]');
@@ -96,6 +100,10 @@ export async function addProductToCart(page: Page, productUrl: string): Promise<
  * by locating the result card whose product link matches `productUrl` and
  * clicking that card's add-to-cart control. Use this when the caller is already
  * on a results page and wants to avoid a per-product navigation.
+ *
+ * @param page - The live page, already on the search results grid
+ * @param productUrl - Absolute product URL identifying which result card to add
+ * @returns A typed result; `not-found` when no card matches the URL
  */
 export async function addCardToCart(page: Page, productUrl: string): Promise<AddToCartResult> {
   const card = cardForProduct(page, productUrl);
@@ -106,7 +114,13 @@ export async function addCardToCart(page: Page, productUrl: string): Promise<Add
   return { ...result, productUrl };
 }
 
-/** The result card on the current grid whose product link points at `productUrl`. */
+/**
+ * The result card on the current grid whose product link points at `productUrl`.
+ *
+ * @param page - The live page holding the results grid
+ * @param productUrl - The product URL to match (matched by pathname when parseable)
+ * @returns A locator for the matching result card
+ */
 function cardForProduct(page: Page, productUrl: string): Locator {
   let pathname = productUrl;
   try {
@@ -123,6 +137,10 @@ function cardForProduct(page: Page, productUrl: string): Locator {
  * Find the add-to-cart control within `scope`, click it through the trust
  * cascade, and classify the outcome by whether the cart count grew (with the
  * GraphQL mutation status as corroboration).
+ *
+ * @param page - The live page, used to read the cart count and watch cart mutations
+ * @param scope - The locator to search for the add-to-cart control (buy box or result card)
+ * @returns A typed result classifying the outcome
  */
 async function addWithinScope(page: Page, scope: Locator): Promise<AddToCartResult> {
   const before = await readCartCount(page);
@@ -160,7 +178,15 @@ async function addWithinScope(page: Page, scope: Locator): Promise<AddToCartResu
   }
 }
 
-/** Turn the observed evidence into a typed result. */
+/**
+ * Turn the observed evidence into a typed result.
+ *
+ * @param before - Cart item count read before the click (null if unreadable)
+ * @param after - Cart item count read after the click (null if unreadable)
+ * @param mutationStatus - HTTP status of the cart-mutation GraphQL response (0 if none seen)
+ * @param selector - The selector that matched the add-to-cart control
+ * @returns The classified add-to-cart result
+ */
 function classify(
   before: number | null,
   after: number | null,
@@ -192,7 +218,12 @@ function classify(
   };
 }
 
-/** First visible add-to-cart control in `scope`, trying selectors in priority order. */
+/**
+ * First visible add-to-cart control in `scope`, trying selectors in priority order.
+ *
+ * @param scope - The locator to search within
+ * @returns The matching control's locator and the selector that found it, or null when none is visible
+ */
 async function findAddButton(scope: Locator): Promise<{ locator: Locator; selector: string } | null> {
   for (const selector of ADD_TO_CART_SELECTORS) {
     const matches = scope.locator(selector);
@@ -207,7 +238,13 @@ async function findAddButton(scope: Locator): Promise<{ locator: Locator; select
   return null;
 }
 
-/** Poll the cart count until it exceeds `before` or the verify budget elapses. */
+/**
+ * Poll the cart count until it exceeds `before` or the verify budget elapses.
+ *
+ * @param page - The live page whose cart count is polled
+ * @param before - The pre-click cart count to beat (null if it was unreadable)
+ * @returns The latest cart count read (the increased value if seen, else the last reading)
+ */
 async function pollCartIncrease(page: Page, before: number | null): Promise<number | null> {
   const deadline = Date.now() + VERIFY_TIMEOUT_MS;
   let latest = await readCartCount(page);

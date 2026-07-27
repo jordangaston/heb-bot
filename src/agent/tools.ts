@@ -19,7 +19,12 @@ import type { AgentContext } from './types.js';
 /** Sender domain HEB's OTP emails come from (subdomain-tolerant match). */
 const HEB_SENDER_DOMAIN = 'heb.com';
 
-/** Prompt the human for a line on the terminal (manual-OTP fallback). */
+/**
+ * Prompt the human for a line on the terminal (manual-OTP fallback).
+ *
+ * @param question - The prompt text shown to the user
+ * @returns The entered line, trimmed
+ */
 async function promptLine(question: string): Promise<string> {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -35,6 +40,9 @@ async function promptLine(question: string): Promise<string> {
  * action batch), `get_verification_code` (read the login OTP from email or the
  * terminal), and the deterministic `add_to_cart` / `remove_from_cart` cart writes.
  * The tools read and mutate `ctx` (page, observation, action log) as they run.
+ *
+ * @param ctx - The run context each tool closes over (page, observation, credentials, inbox, action log)
+ * @returns The tool set keyed by name: observe, act, get_verification_code, add_to_cart, remove_from_cart
  */
 export function createAgentTools(ctx: AgentContext) {
   const observe = createTool({

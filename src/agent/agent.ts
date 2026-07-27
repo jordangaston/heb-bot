@@ -37,6 +37,9 @@ When the goal is complete or you cannot proceed, reply in plain text (no tool ca
  * etc.), so each agent instance drives exactly one session. Registers the
  * observation-compaction processor so old page snapshots are stubbed out of the
  * prompt and the context stays bounded across the loop.
+ *
+ * @param ctx - The run context the tools read and mutate (page, observation, action log)
+ * @returns A Mastra agent wired to drive this one session
  */
 export function createShoppingAgent(ctx: AgentContext): Agent {
   return new Agent({

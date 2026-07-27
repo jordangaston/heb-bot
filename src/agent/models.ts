@@ -19,6 +19,8 @@ const DASHSCOPE_BASE_URL = 'https://dashscope-us.aliyuncs.com/compatible-mode/v1
  * on DashScope. Reads `DASHSCOPE_API_KEY` from the environment; a missing key
  * becomes an empty string here, so the auth failure surfaces on the provider's
  * first call rather than from this builder.
+ *
+ * @returns The OpenAI-compatible config for the agent-brain model
  */
 export function brainModelConfig(): OpenAICompatibleConfig {
   return {
