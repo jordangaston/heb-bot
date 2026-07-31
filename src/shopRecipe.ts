@@ -90,8 +90,10 @@ export async function shopRecipe(context: AgentContext, recipe: Recipe): Promise
   }
 
   const cartBefore = await fetchCart(context);
-  const baselineUrls = new Set(cartBefore.map((item) => item.productUrl));
-  const addedUrls = new Set<string>();
+  // Product URLs known to be in the cart: the baseline, plus anything this run
+  // adds. Dedupes both against the pre-existing cart and against earlier
+  // ingredients in this same run that resolved to the same product.
+  const cartUrls = new Set(cartBefore.map((item) => item.productUrl));
   let blocked = false;
 
   for (const result of results) {
@@ -103,39 +105,48 @@ export async function shopRecipe(context: AgentContext, recipe: Recipe): Promise
       continue;
     }
 
-    const searchResults = await searchIngredient(context, result.ingredient);
-    if (searchResults.length === 0) {
-      result.status = 'no-candidate';
-      result.reason = 'search returned no results';
-      continue;
-    }
+    // A transient search/selection failure (a model or network error) should sink
+    // this one ingredient to `error`, not throw and abandon the rest of the run —
+    // this function's contract is to report every ingredient, never throw.
+    try {
+      const searchResults = await searchIngredient(context, result.ingredient);
+      if (searchResults.length === 0) {
+        result.status = 'no-candidate';
+        result.reason = 'search returned no results';
+        continue;
+      }
 
-    const selection = await selectProduct(result.ingredient, searchResults);
-    if (selection.index === null) {
-      result.status = 'no-match';
-      result.reason = selection.reason;
-      continue;
-    }
-    const product = searchResults[selection.index];
-    result.product = product;
+      const selection = await selectProduct(result.ingredient, searchResults);
+      if (selection.index === null) {
+        result.status = 'no-match';
+        result.reason = selection.reason;
+        continue;
+      }
+      // selectProduct guarantees a non-null index is in range, so this is a real result.
+      const product = searchResults[selection.index];
+      result.product = product;
 
-    if (baselineUrls.has(product.productUrl) || addedUrls.has(product.productUrl)) {
-      result.status = 'already-in-cart';
-      result.reason = selection.reason;
-      continue;
-    }
+      if (cartUrls.has(product.productUrl)) {
+        result.status = 'already-in-cart';
+        result.reason = selection.reason;
+        continue;
+      }
 
-    const addResult = await addProductToCart(context.page, product.productUrl);
-    result.addResult = addResult;
-    result.reason = addResult.detail;
-    if (addResult.status === 'added') {
-      result.status = 'added';
-      addedUrls.add(product.productUrl);
-    } else if (addResult.status === 'blocked') {
-      result.status = 'blocked';
-      blocked = true;
-    } else {
+      const addResult = await addProductToCart(context.page, product.productUrl);
+      result.addResult = addResult;
+      result.reason = addResult.detail;
+      if (addResult.status === 'added') {
+        result.status = 'added';
+        cartUrls.add(product.productUrl);
+      } else if (addResult.status === 'blocked') {
+        result.status = 'blocked';
+        blocked = true;
+      } else {
+        result.status = 'error';
+      }
+    } catch (err) {
       result.status = 'error';
+      result.reason = (err as Error).message;
     }
   }
 

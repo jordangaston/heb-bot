@@ -70,4 +70,20 @@ describe('selectProduct', () => {
 
     await expect(selectProduct(ingredient('milk'), [result('whole milk')])).rejects.toThrow();
   });
+
+  it('treats an out-of-range index as no match', async () => {
+    vi.stubGlobal('fetch', mockReply(JSON.stringify({ index: 5, reason: 'hallucinated' })));
+
+    const selection = await selectProduct(ingredient('milk'), [result('whole milk'), result('skim milk')]);
+
+    expect(selection.index).toBeNull();
+  });
+
+  it('treats a negative index as no match', async () => {
+    vi.stubGlobal('fetch', mockReply(JSON.stringify({ index: -1, reason: 'none qualify' })));
+
+    const selection = await selectProduct(ingredient('milk'), [result('whole milk')]);
+
+    expect(selection.index).toBeNull();
+  });
 });
