@@ -47,6 +47,10 @@ const FETCH_QUERY: FetchQueryObject = {
 /**
  * Wait for a fresh HEB OTP email and return its 6-digit code. Polls one held
  * IMAP connection until a match or the deadline, then extracts the code.
+ *
+ * @param inbox - Gmail credentials (address + app password) for the IMAP connection
+ * @param opts - Sender domain to match and how long to poll before giving up
+ * @returns A success result with the code, or a fail result with the reason
  */
 export async function waitForVerificationCode(
   inbox: EmailInbox,
@@ -92,7 +96,16 @@ export async function waitForVerificationCode(
   }
 }
 
-/** Open one mailbox read-only and search it for a fresh sender match. */
+/**
+ * Open one mailbox read-only and search it for a fresh sender match.
+ *
+ * @param client - Connected IMAP client
+ * @param path - Mailbox path to open (e.g. All Mail or Spam)
+ * @param senderDomain - Sender domain to match, subdomain-tolerant
+ * @param searchSince - Coarse lower bound passed to the IMAP SEARCH
+ * @param cutoffMs - Precise freshness cutoff (epoch ms); mail older than this is ignored
+ * @returns The newest matching email, or null when the mailbox is absent or has no match
+ */
 async function searchMailbox(
   client: ImapFlow,
   path: string,
@@ -121,7 +134,15 @@ interface FoundEmail {
   text: string;
 }
 
-/** SEARCH the coarse window, walk UIDs newest-first, return the newest fresh match from the sender. */
+/**
+ * SEARCH the coarse window, walk UIDs newest-first, return the newest fresh match from the sender.
+ *
+ * @param client - Connected IMAP client, with a mailbox already locked open
+ * @param senderDomain - Sender domain to match, subdomain-tolerant
+ * @param searchSince - Coarse lower bound passed to the IMAP SEARCH
+ * @param cutoffMs - Precise freshness cutoff (epoch ms); the walk stops once a UID predates it
+ * @returns The newest fresh email from the sender, or null when none matches
+ */
 async function searchForMatch(
   client: ImapFlow,
   senderDomain: string,
@@ -143,7 +164,13 @@ async function searchForMatch(
   return null;
 }
 
-/** Subdomain-tolerant match: the from-address domain is, or ends with, `.domain`. */
+/**
+ * Subdomain-tolerant match: the from-address domain is, or ends with, `.domain`.
+ *
+ * @param from - The sender's full email address
+ * @param domain - The domain to match against (e.g. "heb.com")
+ * @returns Whether the sender's domain equals or is a subdomain of `domain`
+ */
 function fromDomainMatches(from: string, domain: string): boolean {
   const at = from.lastIndexOf('@');
   if (at < 0) return false;
@@ -152,7 +179,12 @@ function fromDomainMatches(from: string, domain: string): boolean {
   return host === target || host.endsWith(`.${target}`);
 }
 
-/** Strip an email's raw MIME source to human-readable text: undo quoted-printable soft breaks, drop tags/entities. */
+/**
+ * Strip an email's raw MIME source to human-readable text: undo quoted-printable soft breaks, drop tags/entities.
+ *
+ * @param raw - The raw MIME source of the email
+ * @returns The flattened, human-readable text
+ */
 function stripToText(raw: string): string {
   return raw
     .replace(/=\r?\n/g, '') // quoted-printable soft line breaks (can split the code)
@@ -174,18 +206,27 @@ const CODE_KEYWORD = /(code|verif|one[- ]?time|pass[- ]?code|expires|access your
  * naive "first 6 digits" grabs garbage. Anchoring to keyword context ("… access
  * your account. 346969 This code expires …") skips all of it. The
  * `(?<!\d)\d{6}(?!\d)` guard rejects 6-digit slices of longer header numbers.
+ *
+ * @param subject - The email subject line
+ * @param text - The flattened email body/source text
+ * @returns The 6-digit code, or null when no keyword-anchored code is found
  */
 export function extractCode(subject: string, text: string): string | null {
   const combined = `${subject}\n${text}`;
-  for (const m of combined.matchAll(/(?<!\d)\d{6}(?!\d)/g)) {
-    const i = m.index ?? 0;
-    const window = combined.slice(Math.max(0, i - 45), i + 6 + 45);
-    if (CODE_KEYWORD.test(window)) return m[0];
+  for (const match of combined.matchAll(/(?<!\d)\d{6}(?!\d)/g)) {
+    const start = match.index ?? 0;
+    const surroundingText = combined.slice(Math.max(0, start - 45), start + 6 + 45);
+    if (CODE_KEYWORD.test(surroundingText)) return match[0];
   }
   return null;
 }
 
-/** Resolve Gmail's All Mail path, falling back to the locale-independent `\All` flag. */
+/**
+ * Resolve Gmail's All Mail path, falling back to the locale-independent `\All` flag.
+ *
+ * @param client - Connected IMAP client used to list mailboxes
+ * @returns The All Mail mailbox path
+ */
 async function resolveAllMail(client: ImapFlow): Promise<string> {
   const mailboxes = await client.list();
   if (mailboxes.some((box) => box.path === GMAIL_ALL_MAIL)) return GMAIL_ALL_MAIL;
@@ -193,10 +234,22 @@ async function resolveAllMail(client: ImapFlow): Promise<string> {
   return special?.path ?? GMAIL_ALL_MAIL;
 }
 
+/**
+ * Build a failed result carrying the given human-readable reason.
+ *
+ * @param error - The human-readable failure reason
+ * @returns A fail-status VerificationCodeResult
+ */
 function fail(error: string): VerificationCodeResult {
   return { status: 'fail', error, code: null };
 }
 
+/**
+ * Resolve after `ms` milliseconds (used to space out inbox polls).
+ *
+ * @param ms - How long to wait, in milliseconds
+ * @returns A promise that resolves after the delay
+ */
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

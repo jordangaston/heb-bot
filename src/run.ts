@@ -16,8 +16,14 @@ import { launchSession, buildAgentContext } from './session.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
+/**
+ * CLI entry: parse `<url> "<goal>" [--headed]`, launch the persistent session,
+ * open the URL, run the shopping agent toward the goal, and print its final
+ * report plus run stats. Exits non-zero on missing args or a missing
+ * DASHSCOPE_API_KEY; always closes the browser.
+ */
 async function main() {
-  const args = process.argv.slice(2).filter((a) => a !== '--headed');
+  const args = process.argv.slice(2).filter((arg) => arg !== '--headed');
   const headed = process.argv.includes('--headed');
   const [url, goal] = args;
 

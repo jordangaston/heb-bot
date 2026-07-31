@@ -88,6 +88,10 @@ export interface RemoveFromCartResult {
  * Remove a product from the cart by opening the cart, finding the line whose
  * product link carries `productUrl`'s id, and decrementing it to zero. Never
  * throws — every failure comes back as a typed result.
+ *
+ * @param page - The live page (a Browserbase session, for the cart API to accept the write)
+ * @param productUrl - Absolute HEB product URL whose trailing id identifies the cart line
+ * @returns A typed result describing the outcome (removed/not-in-cart/blocked/unknown/error)
  */
 export async function removeProductFromCart(page: Page, productUrl: string): Promise<RemoveFromCartResult> {
   const id = productId(productUrl);
@@ -158,7 +162,16 @@ export async function removeProductFromCart(page: Page, productUrl: string): Pro
   }
 }
 
-/** Turn the observed evidence into a typed result. */
+/**
+ * Turn the observed evidence into a typed result.
+ *
+ * @param rowGone - Whether the cart line is no longer present
+ * @param before - Cart item count read before removal (null if unreadable)
+ * @param after - Cart item count read after removal (null if unreadable)
+ * @param mutationStatus - HTTP status of the cart-mutation GraphQL response (0 if none seen)
+ * @param selector - The selector used for the decrement/remove control (undefined if none matched)
+ * @returns The classified result, minus the `productUrl` the caller attaches
+ */
 function classify(
   rowGone: boolean,
   before: number | null,
@@ -191,7 +204,13 @@ function classify(
   };
 }
 
-/** The cart line whose product link carries this product id. */
+/**
+ * The cart line whose product link carries this product id.
+ *
+ * @param page - The live page holding the cart
+ * @param id - The product id to match in cart-line product links
+ * @returns A locator for the matching cart line
+ */
 function rowForProduct(page: Page, id: string): Locator {
   const needle = page.locator(`a[href*="/product-detail/"][href*="/${id}"]`);
   const scoped = page.locator('[data-qe-id="cartItems"] li[data-qe-id="itemRow"]').filter({ has: needle });
@@ -200,7 +219,12 @@ function rowForProduct(page: Page, id: string): Locator {
   return page.locator('li[data-qe-id="itemRow"]').filter({ has: needle }).or(scoped);
 }
 
-/** First visible decrement control in `row`, trying selectors in priority order. */
+/**
+ * First visible decrement control in `row`, trying selectors in priority order.
+ *
+ * @param row - The cart-line locator to search within
+ * @returns The matching control's locator and the selector that found it, or null when none is visible
+ */
 async function findDecrement(row: Locator): Promise<{ locator: Locator; selector: string } | null> {
   for (const selector of DECREMENT_SELECTORS) {
     const matches = row.locator(selector);
@@ -215,7 +239,13 @@ async function findDecrement(row: Locator): Promise<{ locator: Locator; selector
   return null;
 }
 
-/** Whether `locator` becomes visible within `timeoutMs` (polled, never throws). */
+/**
+ * Whether `locator` becomes visible within `timeoutMs` (polled, never throws).
+ *
+ * @param locator - The element to wait for
+ * @param timeoutMs - How long to wait for visibility, in milliseconds
+ * @returns True if it became visible in time, false otherwise
+ */
 async function appearsWithin(locator: Locator, timeoutMs: number): Promise<boolean> {
   return locator
     .waitFor({ state: 'visible', timeout: timeoutMs })
@@ -223,7 +253,14 @@ async function appearsWithin(locator: Locator, timeoutMs: number): Promise<boole
     .catch(() => false);
 }
 
-/** Wait for a single decrement to take effect: the line vanishes or the count drops. */
+/**
+ * Wait for a single decrement to take effect: the line vanishes or the count drops.
+ *
+ * @param page - The live page holding the cart
+ * @param id - The product id whose cart line is being decremented
+ * @param countBeforeClick - The cart count read just before the decrement (null if unreadable)
+ * @returns True once the line is gone or the count dropped, false if it stalled past the budget
+ */
 async function waitForProgress(page: Page, id: string, countBeforeClick: number | null): Promise<boolean> {
   const deadline = Date.now() + VERIFY_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -235,7 +272,12 @@ async function waitForProgress(page: Page, id: string, countBeforeClick: number 
   return false;
 }
 
-/** Trailing numeric id of a product URL (the segment shared by search and cart links). */
+/**
+ * Trailing numeric id of a product URL (the segment shared by search and cart links).
+ *
+ * @param url - The product URL to parse
+ * @returns The trailing numeric id, or null when the URL carries none or is unparseable
+ */
 function productId(url: string): string | null {
   try {
     const segments = new URL(url).pathname.split('/').filter(Boolean);

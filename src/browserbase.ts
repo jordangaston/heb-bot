@@ -20,7 +20,11 @@ import type { BrowserSession } from './session.js';
 /** Browserbase REST endpoint for creating a session. */
 const BB_SESSIONS_URL = 'https://api.browserbase.com/v1/sessions';
 
-/** Whether Browserbase credentials are present in the environment. */
+/**
+ * Whether Browserbase credentials are present in the environment.
+ *
+ * @returns True when both BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID are set
+ */
 export function browserbaseConfigured(): boolean {
   return Boolean(process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_PROJECT_ID);
 }
@@ -30,6 +34,9 @@ export function browserbaseConfigured(): boolean {
  * returning the same `{ page, close }` shape as `launchSession`. Throws if the
  * credentials are missing or the session could not be created — the caller (the
  * CLI) turns that into a non-zero exit.
+ *
+ * @returns The session: its `page` and a `close` that shuts the browser down
+ * @throws If the credentials are missing or the session could not be created
  */
 export async function launchBrowserbaseSession(): Promise<BrowserSession> {
   const apiKey = process.env.BROWSERBASE_API_KEY;

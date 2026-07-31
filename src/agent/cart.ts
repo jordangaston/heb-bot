@@ -48,6 +48,10 @@ export interface CartItem {
  * Throws if login could not be established — the caller (the CLI) turns that into
  * a non-zero exit — so a returned array always reflects a genuinely authenticated
  * scrape. Returns an empty array when the cart is empty.
+ *
+ * @param ctx - The run context; its `page` is navigated and its login is ensured
+ * @returns The cart line items; empty when the cart is empty
+ * @throws If login could not be established
  */
 export async function fetchCart(ctx: AgentContext): Promise<CartItem[]> {
   const outcome = await ensureLoggedIn(ctx);
@@ -75,17 +79,30 @@ export async function fetchCart(ctx: AgentContext): Promise<CartItem[]> {
  * Runs inside the page. Must stay self-contained: no closures over module scope,
  * only DOM globals (mirrors `extractItemsInPage`). Returns every cart line, each
  * with an absolute `productUrl` and `imageUrl`.
+ *
+ * @returns Every cart line item, each with an absolute `productUrl` and `imageUrl`
  */
 function extractCartInPage(): CartItem[] {
   // esbuild `keepNames` wraps inner functions in a `__name(...)` helper absent
   // from the page; shim it before any inner function defines (as the extractor does).
   (globalThis as unknown as { __name?: unknown }).__name ??= (fn: unknown) => fn;
 
+  /**
+   * Collapse runs of whitespace and trim; null/undefined become ''.
+   *
+   * @param s - The raw string, or null/undefined
+   * @returns The whitespace-collapsed, trimmed string
+   */
   function clean(s: string | null | undefined): string {
     return (s ?? '').replace(/\s+/g, ' ').trim();
   }
 
-  /** Resolve a possibly-relative href to an absolute URL, or undefined if unusable. */
+  /**
+   * Resolve a possibly-relative href to an absolute URL, or undefined if unusable.
+   *
+   * @param href - The raw href (relative or absolute), or null/undefined
+   * @returns The absolute URL, or undefined when the href is missing or unparseable
+   */
   function absUrl(href: string | null | undefined): string | undefined {
     if (!href) return undefined;
     try {
@@ -95,7 +112,12 @@ function extractCartInPage(): CartItem[] {
     }
   }
 
-  /** The product-page link for a row: the named item link, else any product link. */
+  /**
+   * The product-page link for a row: the named item link, else any product link.
+   *
+   * @param row - The cart line's row element
+   * @returns The item's absolute product URL, or undefined when the row has none
+   */
   function productUrlIn(row: ParentNode): string | undefined {
     const named = absUrl(row.querySelector('[data-qe-id="itemRowDetailsName"]')?.getAttribute('href'));
     if (named) return named;
@@ -106,7 +128,12 @@ function extractCartInPage(): CartItem[] {
     return undefined;
   }
 
-  /** A src we should not trust as the real image (inline data or a spacer/placeholder). */
+  /**
+   * A src we should not trust as the real image (inline data or a spacer/placeholder).
+   *
+   * @param src - The image src to test
+   * @returns True when the src is inline data or a known placeholder/spacer
+   */
   function isPlaceholder(src: string): boolean {
     return src.startsWith('data:') || /1x1|placeholder|blank|spacer|transparent/i.test(src);
   }
@@ -115,6 +142,9 @@ function extractCartInPage(): CartItem[] {
    * Absolute product-image URL for a row. Prefers the resolved `src`, but falls
    * back to lazy-load attributes (`data-src`, then the first `srcset` entry) when
    * `src` is a placeholder — so a not-yet-loaded image still yields a real URL.
+   *
+   * @param row - The cart-row node to search
+   * @returns The absolute image URL, or undefined when none is usable
    */
   function imageUrlIn(row: ParentNode): string | undefined {
     const img =
@@ -133,6 +163,12 @@ function extractCartInPage(): CartItem[] {
     return undefined;
   }
 
+  /**
+   * Item name from the row's name hook (text, else title, else aria-label).
+   *
+   * @param row - The cart line's row element
+   * @returns The item name, or undefined when the row has no name hook/text
+   */
   function nameIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="itemRowDetailsName"]');
     if (!el) return undefined;
@@ -140,7 +176,12 @@ function extractCartInPage(): CartItem[] {
     return text || undefined;
   }
 
-  /** Quantity from the cart's counter input (N may be fractional for weighed items). */
+  /**
+   * Quantity from the cart's counter input (N may be fractional for weighed items).
+   *
+   * @param row - The cart line's row element
+   * @returns The quantity, or undefined when the row states none
+   */
   function quantityIn(row: ParentNode): number | undefined {
     const el = row.querySelector('[data-qe-id="cartQuantityCounterValue"]');
     if (!el) return undefined;
@@ -149,6 +190,12 @@ function extractCartInPage(): CartItem[] {
     return match ? Number(match[0]) : undefined;
   }
 
+  /**
+   * Per-item price from the row's price hook, as the first "$d.dd" it prints.
+   *
+   * @param row - The cart line's row element
+   * @returns The price as printed, or undefined when the row has no price
+   */
   function priceIn(row: ParentNode): string | undefined {
     const el = row.querySelector('[data-qe-id="checkoutItemPrice"]');
     if (!el) return undefined;

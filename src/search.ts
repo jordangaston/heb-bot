@@ -31,7 +31,13 @@ interface ParsedArgs {
   headed: boolean;
 }
 
-/** Parse the CLI args into search options. Throws with a usage message on bad input. */
+/**
+ * Parse the CLI args into search options. Throws with a usage message on bad input.
+ *
+ * @param argv - The CLI argument list (without the node/script prefix)
+ * @returns The parsed search options and whether `--headed` was passed
+ * @throws If a flag is unknown or given a missing/invalid value
+ */
 function parseArgs(argv: string[]): ParsedArgs {
   const filters: Record<string, string> = {};
   const queryParts: string[] = [];
@@ -80,6 +86,12 @@ function parseArgs(argv: string[]): ParsedArgs {
   return { options, headed };
 }
 
+/**
+ * CLI entry: parse the search flags, launch the persistent session, ensure login,
+ * run the search, and write the result items as a JSON array to stdout (progress
+ * goes to stderr). Exits non-zero on bad args or if login can't be established;
+ * always closes the browser.
+ */
 async function main() {
   const { options, headed } = parseArgs(process.argv.slice(2));
 

@@ -19,16 +19,31 @@ import type { AgentContext } from './types.js';
 /** Sender domain HEB's OTP emails come from (subdomain-tolerant match). */
 const HEB_SENDER_DOMAIN = 'heb.com';
 
-/** Prompt the human for a line on the terminal (manual-OTP fallback). */
+/**
+ * Prompt the human for a line on the terminal (manual-OTP fallback).
+ *
+ * @param question - The prompt text shown to the user
+ * @returns The entered line, trimmed
+ */
 async function promptLine(question: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    return (await rl.question(question)).trim();
+    return (await terminal.question(question)).trim();
   } finally {
-    rl.close();
+    terminal.close();
   }
 }
 
+/**
+ * Build the agent's tool set, each tool closing over one run's `ctx`. Returns the
+ * five tools by name: `observe` (compact-HTML snapshot), `act` (run a validated
+ * action batch), `get_verification_code` (read the login OTP from email or the
+ * terminal), and the deterministic `add_to_cart` / `remove_from_cart` cart writes.
+ * The tools read and mutate `ctx` (page, observation, action log) as they run.
+ *
+ * @param ctx - The run context each tool closes over (page, observation, credentials, inbox, action log)
+ * @returns The tool set keyed by name: observe, act, get_verification_code, add_to_cart, remove_from_cart
+ */
 export function createAgentTools(ctx: AgentContext) {
   const observe = createTool({
     id: 'observe',
@@ -64,8 +79,8 @@ export function createAgentTools(ctx: AgentContext) {
     inputSchema: z.object({ actions: z.array(AgentAction).min(1) }),
     execute: async ({ actions }) => {
       const results = await executeActions(ctx, actions);
-      for (const r of results) {
-        console.log(`[act] ${r.action}${r.id ? ` ${r.id}` : ''} → ${r.status}${r.reason ? ` (${r.reason})` : ''}`);
+      for (const result of results) {
+        console.log(`[act] ${result.action}${result.id ? ` ${result.id}` : ''} → ${result.status}${result.reason ? ` (${result.reason})` : ''}`);
       }
       return { results };
     },

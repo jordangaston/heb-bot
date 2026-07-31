@@ -14,6 +14,11 @@ import { fetchOrderHistory } from './agent/orders.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
+/**
+ * CLI entry: launch the persistent session, ensure login, walk the full order
+ * history, and write it as a JSON array to stdout (progress goes to stderr).
+ * Exits non-zero if login can't be established; always closes the browser.
+ */
 async function main() {
   const headed = process.argv.includes('--headed');
 
