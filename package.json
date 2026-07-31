@@ -11,6 +11,7 @@
     "cart": "tsx src/cart.ts",
     "orders": "tsx src/orders.ts",
     "search": "tsx src/search.ts",
+    "shop": "tsx src/shopRecipe.cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
