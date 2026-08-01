@@ -32,7 +32,11 @@ const RESPONSE_SCHEMA = z.object({
 });
 
 /** How the model should choose; every rule we settled on lives here. */
-const SYSTEM_PROMPT = `Given a recipe ingredient and a numbered list of candidate products (name, size), return the index (0-based) of the FIRST candidate that IS this ingredient — the same food a cook would buy for the recipe. Reject accessories, tools, flavorings-of, and different products that merely share a word. If none qualifies, index is null. Return only JSON {"index": number|null, "reason": string}.`;
+const SYSTEM_PROMPT = `Given a recipe ingredient, the amount it needs, and a numbered list of candidate products (name, size, price), return the 0-based index of the BEST candidate to buy for the recipe. Judge in this order:
+1. Type — it must BE the ingredient, the same food a cook would buy. Reject accessories, tools, "flavored"/"-scented" products, mixes, and different products that merely share a word. Prefer the exact type the terms name (e.g. "strawberry jam" -> jam/preserves over a "fruit spread" when both are present).
+2. Size — prefer a package size sensible for a home recipe needing the given amount; avoid bulk/food-service sizes far larger than needed when a normal size exists.
+3. Value — between equally good matches, prefer the store brand (H-E-B) or the better price.
+If no candidate is the ingredient, index is null. Return only JSON {"index": number|null, "reason": string}.`;
 
 /**
  * Choose the product from `results` that is the ingredient, or none. Returns
@@ -72,16 +76,28 @@ export async function selectProduct(ingredient: Ingredient, results: SearchItem[
 }
 
 /**
- * Send the ingredient's primary search term and the candidate products to the
- * brain model and return the assistant message text.
+ * Send the ingredient (all its search terms plus the amount needed) and the
+ * candidate products to the brain model and return the assistant message text.
+ * Size and price ride along per candidate so the model can weigh sensible-size and
+ * value, not just type.
  *
- * @param ingredient - The ingredient whose primary search term is the query
- * @param results - The candidate products, listed as `{ name, size }`
+ * @param ingredient - The ingredient being shopped (search terms + measurements)
+ * @param results - The candidate products, listed as `{ name, size, price }`
  * @returns The raw assistant message content
  * @throws If the API key is missing or the endpoint returns a non-OK response
  */
 async function callModel(ingredient: Ingredient, results: SearchItem[]): Promise<string> {
-  const candidates = results.map((item, i) => `${i}. ${item.name ?? '(no name)'}${item.size ? ` — ${item.size}` : ''}`);
-  const userMessage = `Ingredient: ${ingredient.searchTerms[0]}\n\nCandidates:\n${candidates.join('\n')}`;
+  const candidates = results.map((item, i) => {
+    const parts = [item.name ?? '(no name)'];
+    if (item.size) parts.push(`size: ${item.size}`);
+    if (item.price) parts.push(`price: ${item.price}`);
+    return `${i}. ${parts.join(' — ')}`;
+  });
+  const amountNeeded =
+    ingredient.measurements.map((m) => `${m.quantity} ${m.unit}`).join(', ') || 'unspecified';
+  const userMessage =
+    `Ingredient: ${ingredient.searchTerms.join(' / ')}\n` +
+    `Amount needed: ${amountNeeded}\n\n` +
+    `Candidates:\n${candidates.join('\n')}`;
   return callBrainModel('Product selection', SYSTEM_PROMPT, userMessage);
 }

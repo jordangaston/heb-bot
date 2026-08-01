@@ -50,12 +50,17 @@ async function main() {
     process.exit(1);
   }
 
+  // Fetch and normalize the recipe BEFORE launching the session: the recipe fetch
+  // and the LLM normalization take seconds, and on an ephemeral remote session
+  // that clock is precious — don't spend the session's lifetime on work that
+  // needs no browser.
+  console.error(`[shop] fetching recipe ${url}`);
+  const recipe = await fetchRecipe(url);
+  console.error(`[shop] "${recipe.name}" — ${recipe.ingredients.length} ingredient(s)`);
+
   const session = await launchProviderSession(local, headed);
   try {
     const ctx = buildAgentContext(session.page, 'shop recipe');
-    console.error(`[shop] fetching recipe ${url}`);
-    const recipe = await fetchRecipe(url);
-    console.error(`[shop] "${recipe.name}" — ${recipe.ingredients.length} ingredient(s)`);
     const report = await shopRecipe(ctx, recipe);
     process.stdout.write(`${formatReport(report)}\n`);
   } finally {

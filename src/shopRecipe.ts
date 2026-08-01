@@ -90,10 +90,12 @@ export async function shopRecipe(context: AgentContext, recipe: Recipe): Promise
   }
 
   const cartBefore = await fetchCart(context);
-  // Product URLs known to be in the cart: the baseline, plus anything this run
+  // Product keys known to be in the cart: the baseline, plus anything this run
   // adds. Dedupes both against the pre-existing cart and against earlier
-  // ingredients in this same run that resolved to the same product.
-  const cartUrls = new Set(cartBefore.map((item) => item.productUrl));
+  // ingredients in this same run that resolved to the same product. Keyed by
+  // product id (not full URL) so a search card and a cart line for the same
+  // product match despite differing slugs/query strings.
+  const cartKeys = new Set(cartBefore.map((item) => productKey(item.productUrl)));
   let blocked = false;
 
   for (const result of results) {
@@ -126,7 +128,7 @@ export async function shopRecipe(context: AgentContext, recipe: Recipe): Promise
       const product = searchResults[selection.index];
       result.product = product;
 
-      if (cartUrls.has(product.productUrl)) {
+      if (cartKeys.has(productKey(product.productUrl))) {
         result.status = 'already-in-cart';
         result.reason = selection.reason;
         continue;
@@ -137,7 +139,7 @@ export async function shopRecipe(context: AgentContext, recipe: Recipe): Promise
       result.reason = addResult.detail;
       if (addResult.status === 'added') {
         result.status = 'added';
-        cartUrls.add(product.productUrl);
+        cartKeys.add(productKey(product.productUrl));
       } else if (addResult.status === 'blocked') {
         result.status = 'blocked';
         blocked = true;
@@ -150,12 +152,21 @@ export async function shopRecipe(context: AgentContext, recipe: Recipe): Promise
     }
   }
 
-  const cartAfter = await fetchCart(context);
-  const finalUrls = new Set(cartAfter.map((item) => item.productUrl));
-  for (const result of results) {
-    if (result.status === 'added' && result.product && !finalUrls.has(result.product.productUrl)) {
-      result.status = 'add-unverified';
+  // Final verification read. If the session died mid-run (an ephemeral remote
+  // browser can close under us), keep the per-ingredient results we already have
+  // rather than throwing away the whole report — the adds we did make stand on the
+  // add primitive's own cart-count evidence; we just can't re-verify them here.
+  let cartAfter: CartItem[] = [];
+  try {
+    cartAfter = await fetchCart(context);
+    const finalKeys = new Set(cartAfter.map((item) => productKey(item.productUrl)));
+    for (const result of results) {
+      if (result.status === 'added' && result.product && !finalKeys.has(productKey(result.product.productUrl))) {
+        result.status = 'add-unverified';
+      }
     }
+  } catch (err) {
+    console.error(`[shop] final cart read failed (${(err as Error).message}); reporting without re-verification`);
   }
 
   return buildReport(recipe, results, cartBefore, cartAfter);
@@ -182,6 +193,27 @@ function plan(ingredient: Ingredient): PlannedResult {
 }
 
 /**
+ * Stable key for matching the same product across surfaces (a search card vs a
+ * cart line). HEB product URLs are `/product-detail/<slug>/<id>`; the trailing
+ * numeric id is stable, while the slug and any query string can differ between the
+ * two surfaces — so comparing full URLs misses real matches. Falls back to the
+ * full pathname when no numeric id is present, and to the raw string when the URL
+ * won't parse.
+ *
+ * @param productUrl - The product URL from either a search result or a cart line
+ * @returns The product id when present, else the pathname, else the raw URL
+ */
+export function productKey(productUrl: string): string {
+  try {
+    const path = new URL(productUrl).pathname.replace(/\/+$/, '');
+    const lastSegment = path.slice(path.lastIndexOf('/') + 1);
+    return /^\d+$/.test(lastSegment) ? lastSegment : path;
+  } catch {
+    return productUrl;
+  }
+}
+
+/**
  * Search the ingredient's terms in order and return the first non-empty result
  * set, or an empty array when every term found nothing.
  *
@@ -191,7 +223,10 @@ function plan(ingredient: Ingredient): PlannedResult {
  */
 async function searchIngredient(context: AgentContext, ingredient: Ingredient): Promise<SearchItem[]> {
   for (const term of ingredient.searchTerms) {
-    const results = await fetchSearchResults(context, { query: term, page: 1 });
+    // `shopRecipe` already ensured login once up front, so skip the per-search
+    // login round-trip — on an ephemeral remote session those re-checks are the
+    // difference between finishing the batch and burning the session on them.
+    const results = await fetchSearchResults(context, { query: term, page: 1 }, { skipLogin: true });
     if (results.length > 0) return results;
   }
   return [];
