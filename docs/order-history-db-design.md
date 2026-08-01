@@ -63,7 +63,7 @@ sequenceDiagram
     participant CLI as orders CLI
     participant Scraper as fetchOrderHistory
     participant Map as parseOrders (zod)
-    participant DB as getDb / migrator
+    participant DB as openDb / migrator
     participant Store as saveOrders
     participant SQLite as SQLite (libSQL)
 
@@ -83,7 +83,7 @@ sequenceDiagram
 
     rect rgb(227, 239, 236)
     note over CLI,SQLite: Open + migrate (O-01), then persist
-    CLI->>DB: getDb()
+    CLI->>DB: openDb()
     DB->>SQLite: migrate(db, ./drizzle)
     CLI->>Store: saveOrders(db, orders)
     loop per order (one transaction)
@@ -226,7 +226,7 @@ flowchart LR
     A[fetchOrderHistory] -->|OrderRecord array| B[parseOrders / zod]
     B -->|Order array| C[saveOrders]
     C -->|rows| D[(SQLite / libSQL)]
-    E[getDb] -->|migrated Db| C
+    E[openDb] -->|migrated Db| C
 ~~~
 
 Suggested files:
@@ -235,7 +235,7 @@ Suggested files:
 - `src/db/domain.ts` — zod schemas (`MoneySchema`, `OrderSchema`, `OrderItemSchema`,
   `ProductSchema`), their inferred types, and the mapping `parseOrders(records: OrderRecord[]):
   Order[]` (parses money/date, then `OrderSchema.parse`).
-- `src/db/client.ts` — `getDb()`: build the libSQL client, run `migrate()`, return the Drizzle db.
+- `src/db/client.ts` — `openDb()`: build the libSQL client, run `migrate()`, return the Drizzle db.
 - `src/db/orderStore.ts` — `saveOrders(db, orders: Order[]): SaveSummary`.
 - `drizzle.config.ts` (repo root) + `drizzle/` (committed migration SQL).
 - Modified: `src/agent/orders.ts` — bound `collectOrderList` to the last 90 days (parse the
@@ -294,7 +294,7 @@ import * as schema from './schema.js';
 const url = process.env.DATABASE_URL ?? 'file:.heb-cache/heb.db';
 const authToken = process.env.DATABASE_AUTH_TOKEN; // remote Turso only
 
-export async function getDb() {
+export async function openDb() {
   const db = drizzle({ connection: { url, authToken }, schema });
   await migrate(db, { migrationsFolder: './drizzle' });
   return db;
@@ -337,7 +337,7 @@ the `orders`/`products` upserts and `delete + insert` for the item lines.
 # APIs
 
 None. A library layer plus a CLI side effect — no HTTP endpoints. The only cross-module contracts
-are `parseOrders`, `saveOrders`, and `getDb` in **Modules**.
+are `parseOrders`, `saveOrders`, and `openDb` in **Modules**.
 
 ---
 
@@ -360,7 +360,7 @@ are `parseOrders`, `saveOrders`, and `getDb` in **Modules**.
     all three tables; a mutated line reconciles rather than duplicating.
   - **Upsert:** re-persisting a product/order with a changed field updates the existing row.
   - **Money round-trip:** `total_cents` + `currency` read back to the same `Money`.
-  - **O-01:** `getDb()` against a fresh url creates all tables.
+  - **O-01:** `openDb()` against a fresh url creates all tables.
 - **E2E:** manual `npm run orders` against a logged-in session — scrapes, persists, logs non-zero
   counts; a second run leaves counts unchanged.
 
@@ -378,7 +378,7 @@ are `parseOrders`, `saveOrders`, and `getDb` in **Modules**.
 |---|---|---|---|
 | 1 | schema | Create `products`, `orders`, `order_items` + index | yes (new tables only) |
 
-Generated with `npx drizzle-kit generate` (SQL committed to `drizzle/`), applied by `getDb()` via
+Generated with `npx drizzle-kit generate` (SQL committed to `drizzle/`), applied by `openDb()` via
 `migrate()` on startup — fine for a single-user local database.
 
 ## Rollback Plan

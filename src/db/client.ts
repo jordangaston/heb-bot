@@ -3,8 +3,8 @@
  *
  * `DATABASE_URL` / `DATABASE_AUTH_TOKEN` select the target: a local `file:` URL
  * by default (a sibling of the product cache), or a remote Turso URL + token
- * with no code change. `getDb()` opens the configured database; `createTestDb()`
- * opens a fresh in-memory one for tests. Both run the committed migrations so the
+ * with no code change. `openDb()` opens the configured database; `createTestDb()`
+ * opens a fresh isolated one for tests. Both run the committed migrations so the
  * schema is always current.
  */
 import { mkdirSync } from 'node:fs';
@@ -38,7 +38,7 @@ function build(url: string, authToken: string | undefined): ReturnType<typeof dr
  *
  * @returns The migrated Drizzle handle
  */
-export async function getDb(): Promise<Db> {
+export async function openDb(): Promise<Db> {
   const db = build(process.env.DATABASE_URL ?? DEFAULT_URL, process.env.DATABASE_AUTH_TOKEN);
   await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
   return db;

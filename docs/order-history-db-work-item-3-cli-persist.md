@@ -2,7 +2,7 @@
 
 ## Background
 
-WI-1 built the persistence layer (`parseOrders`, `getDb`, `saveOrders`) and WI-2 bounded the
+WI-1 built the persistence layer (`parseOrders`, `openDb`, `saveOrders`) and WI-2 bounded the
 scrape to the last 90 days. This work item wires them into the existing `orders` command so a run
 actually writes to the database. It is the thin glue that turns the two prior work items into a
 usable end-to-end command, and it is the last work item of milestone 1 of the
@@ -15,7 +15,7 @@ stderr so the JSON stays pipeable (`npm run orders > orders.json`). Nothing is p
 ## Objective
 
 After scraping, parse and persist the orders, then keep the existing JSON-to-stdout behaviour.
-Concretely: `fetchOrderHistory` → `parseOrders` → `getDb` → `saveOrders`, log the persisted counts
+Concretely: `fetchOrderHistory` → `parseOrders` → `openDb` → `saveOrders`, log the persisted counts
 to stderr, and still print the raw `OrderRecord[]` JSON to stdout. A failed parse or persist must
 surface (non-zero exit), not be swallowed.
 
@@ -85,7 +85,7 @@ persists). Rollback is reverting the commit; the database file is disposable
 **Preconditions:** A logged-in session; `.heb-cache/heb.db` deleted for a clean first run.
 
 **Steps:** Run `npm run orders > orders.json`. Note the stderr persisted counts. Inspect
-`.heb-cache/heb.db` (via `sqlite3` or a `getDb` read) for order/item/product rows. Run the command
+`.heb-cache/heb.db` (via `sqlite3` or a `openDb` read) for order/item/product rows. Run the command
 a second time and compare row counts.
 
 **Expected Outcomes:** First run: `orders.json` is valid JSON of the last ~90 days; the database

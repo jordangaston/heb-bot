@@ -29,7 +29,7 @@ delete-replace an order's items in one transaction).
 
 ## Objective
 
-Build `src/db/` — Drizzle schema, zod domain schemas with a `parseOrders` mapping, a `getDb()`
+Build `src/db/` — Drizzle schema, zod domain schemas with a `parseOrders` mapping, a `openDb()`
 client that applies migrations, and `saveOrders(db, orders)` — plus the shared `parseOrderDate`
 util, wired through with unit and integration tests. After this work item, given an
 `OrderRecord[]` in memory a developer can parse, validate, and idempotently persist it to a local
@@ -48,7 +48,7 @@ SQLite database; the scraper and CLI are untouched.
    `Money`, `date` becomes `orderedAt` (best effort) with the raw `date` retained, and each item's
    `details` becomes a `Product`. The result is validated with `OrderSchema`; a record that
    violates the schema throws rather than persisting bad data.
-5. **`getDb()`** against a fresh `file::memory:` (or a temp file) URL returns a Drizzle db whose
+5. **`openDb()`** against a fresh `file::memory:` (or a temp file) URL returns a Drizzle db whose
    `products`, `orders`, `order_items` tables and the `idx_order_items_order` index exist (created
    by `migrate()`).
 6. **`saveOrders(db, orders)` is idempotent.** Persisting the same `Order[]` twice yields identical
@@ -94,7 +94,7 @@ validation error.
 
 ### Test Case 4: Migrations create the schema (AC-5)
 
-**Preconditions:** `getDb()` and a `createTestDb()` helper exist; migrations generated into
+**Preconditions:** `openDb()` and a `createTestDb()` helper exist; migrations generated into
 `drizzle/`.
 
 **Steps:** Integration test that calls `createTestDb()` against an in-memory url, then queries
@@ -141,8 +141,8 @@ committed. `.gitignore` gains `.heb-cache/heb.db*` so the local database file is
 
 **Preconditions:** No `.heb-cache/heb.db` present.
 
-**Steps:** From a small script or REPL, call `getDb()` then `saveOrders(db, fixtureOrders)` with a
-hand-built `Order[]`. Inspect `.heb-cache/heb.db` with `sqlite3` (or a follow-up `getDb` read).
+**Steps:** From a small script or REPL, call `openDb()` then `saveOrders(db, fixtureOrders)` with a
+hand-built `Order[]`. Inspect `.heb-cache/heb.db` with `sqlite3` (or a follow-up `openDb` read).
 
 **Expected Outcomes:** The file exists, the three tables are populated, money columns hold integer
 cents, and a second `saveOrders` of the same fixture leaves row counts unchanged.
