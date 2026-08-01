@@ -86,16 +86,28 @@ export interface SearchOptions {
  * that into a non-zero exit — so a returned array always reflects a genuinely
  * authenticated scrape. Returns an empty array when the search has no results.
  *
- * @param ctx - The run context; its `page` is navigated and its login is ensured
+ * Pass `skipLogin` when the caller has already established login on this session
+ * (e.g. a batch loop that logged in once up front): the per-search `/my-account`
+ * round-trip is then skipped, which on an ephemeral remote session is the
+ * difference between finishing the batch and burning the session on re-checks.
+ *
+ * @param ctx - The run context; its `page` is navigated and (unless skipped) its login is ensured
  * @param options - The search request (query plus optional sort/filters/page)
+ * @param runOptions - Run controls; `skipLogin` bypasses the login check when already authenticated
  * @returns The result items across all walked pages; empty when there are no results
- * @throws If login could not be established
+ * @throws If login could not be established (and `skipLogin` was not set)
  */
-export async function fetchSearchResults(ctx: AgentContext, options: SearchOptions): Promise<SearchItem[]> {
-  const outcome = await ensureLoggedIn(ctx);
-  console.error(`[search] login: ${outcome.status} — ${outcome.detail}`);
-  if (outcome.status === 'failed') {
-    throw new Error(`Cannot search — not signed in: ${outcome.detail}`);
+export async function fetchSearchResults(
+  ctx: AgentContext,
+  options: SearchOptions,
+  runOptions: { skipLogin?: boolean } = {},
+): Promise<SearchItem[]> {
+  if (!runOptions.skipLogin) {
+    const outcome = await ensureLoggedIn(ctx);
+    console.error(`[search] login: ${outcome.status} — ${outcome.detail}`);
+    if (outcome.status === 'failed') {
+      throw new Error(`Cannot search — not signed in: ${outcome.detail}`);
+    }
   }
 
   const { page } = ctx;

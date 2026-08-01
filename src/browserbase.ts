@@ -47,17 +47,22 @@ export async function launchBrowserbaseSession(): Promise<BrowserSession> {
     );
   }
 
+  // Extend the session's lifetime: the default is short, and a full run is
+  // login (agent + email OTP) plus a search/select/add per ingredient — which the
+  // default window can't fit, so the browser closes mid-run. `timeout` is in
+  // seconds; override via BROWSERBASE_TIMEOUT_S (raise if the plan allows).
+  const timeoutSeconds = Number(process.env.BROWSERBASE_TIMEOUT_S ?? 600);
   const res = await fetch(BB_SESSIONS_URL, {
     method: 'POST',
     headers: { 'X-BB-API-Key': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ projectId }),
+    body: JSON.stringify({ projectId, timeout: timeoutSeconds }),
   });
   const text = await res.text();
   if (!res.ok) {
     throw new Error(`Browserbase session create failed (${res.status}): ${text.slice(0, 300)}`);
   }
   const sessionId = (JSON.parse(text) as { id: string }).id;
-  console.log(`[browserbase] session ${sessionId}`);
+  console.log(`[browserbase] session ${sessionId} (timeout ${timeoutSeconds}s)`);
 
   const browser = await chromium.connectOverCDP(
     `wss://connect.browserbase.com?apiKey=${apiKey}&sessionId=${sessionId}`,

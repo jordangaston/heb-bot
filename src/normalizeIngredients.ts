@@ -20,7 +20,7 @@
  * a malformed reply throws rather than flowing bad data into the cart.
  */
 import { z } from 'zod';
-import { AGENT_MODEL, brainModelConfig } from './agent/models.js';
+import { callBrainModel, stripCodeFence, truncate } from './modelCall.js';
 
 /** One amount of an ingredient: a numeric quantity paired with a normalized unit. */
 export interface Measurement {
@@ -124,71 +124,12 @@ export async function normalizeIngredients(lines: string[]): Promise<Ingredient[
 }
 
 /**
- * Send the ingredient lines to the brain model's OpenAI-compatible Chat
- * Completions endpoint and return the assistant message text. Uses temperature 0
- * and a JSON response format for a stable, parseable reply.
+ * Send the ingredient lines to the brain model and return the assistant message text.
  *
  * @param lines - The raw ingredient lines to normalize
  * @returns The raw assistant message content
  * @throws If the API key is missing or the endpoint returns a non-OK response
  */
 async function callModel(lines: string[]): Promise<string> {
-  const config = brainModelConfig();
-  if (!config.apiKey) {
-    throw new Error('DASHSCOPE_API_KEY is not set — cannot normalize ingredients');
-  }
-
-  const response = await fetch(`${config.url}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify({
-      // AGENT_MODEL is Mastra's `provider/model` form; the raw endpoint wants the
-      // bare model name, so drop the provider prefix.
-      model: AGENT_MODEL.slice(AGENT_MODEL.indexOf('/') + 1),
-      temperature: 0,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: JSON.stringify(lines) },
-      ],
-    }),
-  });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`Ingredient normalization HTTP ${response.status} ${response.statusText}: ${truncate(body)}`);
-  }
-
-  const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error('Ingredient normalization returned an empty completion');
-  }
-  return content;
-}
-
-/**
- * Strip a Markdown code fence if the model wrapped its JSON in one, despite being
- * told not to. Returns the inner text, or the input unchanged when there is no fence.
- *
- * @param text - The raw model output
- * @returns The text with a surrounding ```/```json fence removed
- */
-function stripCodeFence(text: string): string {
-  const fenced = text.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenced ? fenced[1] : text;
-}
-
-/**
- * Clip a string for an error message so a huge body doesn't flood the log.
- *
- * @param text - The text to clip
- * @returns The text, truncated with an ellipsis past 300 characters
- */
-function truncate(text: string): string {
-  const trimmed = text.trim();
-  return trimmed.length > 300 ? `${trimmed.slice(0, 300)}…` : trimmed;
+  return callBrainModel('Ingredient normalization', SYSTEM_PROMPT, JSON.stringify(lines));
 }
