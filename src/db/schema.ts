@@ -43,7 +43,9 @@ export const orderItems = sqliteTable(
       .notNull()
       .references(() => orders.detailUrl),
     productUrl: text('product_url').notNull(),
-    productId: text('product_id').references(() => products.productId),
+    // Known from the item's URL even for products we never enriched, so it is a
+    // plain column, not an enforced FK to the (enrichment-only) products table.
+    productId: text('product_id'),
     name: text('name'),
     quantity: real('quantity'),
     priceCents: integer('price_cents'),

@@ -6,8 +6,7 @@ CREATE TABLE `order_items` (
 	`name` text,
 	`quantity` real,
 	`price_cents` integer,
-	FOREIGN KEY (`order_detail_url`) REFERENCES `orders`(`detail_url`) ON UPDATE no action ON DELETE no action,
-	FOREIGN KEY (`product_id`) REFERENCES `products`(`product_id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`order_detail_url`) REFERENCES `orders`(`detail_url`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
 CREATE INDEX `idx_order_items_order` ON `order_items` (`order_detail_url`);--> statement-breakpoint
