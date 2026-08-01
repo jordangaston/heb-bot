@@ -9,21 +9,23 @@
     "orders": "tsx src/orders.ts",
     "remove-from-cart": "tsx src/removeFromCart.ts",
     "cart": "tsx src/cart.ts",
-    "orders": "tsx src/orders.ts",
     "search": "tsx src/search.ts",
     "shop": "tsx src/shopRecipe.cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@libsql/client": "^0.17.4",
     "@mastra/core": "^1.37.1",
     "cloakbrowser": "^0.3.30",
+    "drizzle-orm": "^0.45.2",
     "imapflow": "^1.4.0",
     "playwright-core": "^1.59.1",
     "zod": "^3.24.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "drizzle-kit": "^0.31.10",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "vitest": "^3.0.0"
